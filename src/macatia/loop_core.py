@@ -3393,13 +3393,6 @@ def classify_ci_failure(
 ) -> MacatiaError | None:
     required_names = required_check_names(requirements)
     latest_runs = latest_required_runs(head_sha, check_runs, requirements)
-    missing_names = required_names - latest_runs.keys()
-    if missing_names:
-        return InfrastructureFailure(
-            "canonical CI",
-            "no required current-SHA check evidence is available for: "
-            + ", ".join(sorted(missing_names)),
-        )
     failed_runs = []
     for run in latest_runs.values():
         conclusion = str(run.get("conclusion") or "")
@@ -3411,12 +3404,21 @@ def classify_ci_failure(
         if run.get("status") == "completed" and conclusion != "success":
             failed_runs.append(run)
     if failed_runs:
+        # A failed job leaves the jobs that need it skipped, and a skipped matrix
+        # job never reports its checks: the failure explains any missing evidence.
         return ProductCIFailure(
             "; ".join(
                 f"{run.get('name')} concluded {run.get('conclusion') or 'unknown'}"
                 for run in failed_runs
             ),
             failed_runs,
+        )
+    missing_names = required_names - latest_runs.keys()
+    if missing_names:
+        return InfrastructureFailure(
+            "canonical CI",
+            "no required current-SHA check evidence is available for: "
+            + ", ".join(sorted(missing_names)),
         )
     return None
 

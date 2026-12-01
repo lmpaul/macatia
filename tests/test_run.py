@@ -3517,6 +3517,21 @@ class ConditionalCITests(VerificationTestCase):
                 self.assertIn(reason, result.stderr)
                 self.assertEqual(self.roles(), ["implementation"])
 
+    def test_failed_check_that_left_another_required_check_unreported_is_corrected(self):
+        self.new_child_run(
+            ci=({CANONICAL_CHECK: "failure"}, "success"),
+            check_names=(CANONICAL_CHECK, DATABASE_CHECK),
+        )
+
+        result = self.start(
+            loop_core.STANDARD_RUN, ScriptedResult("committed", path=PERSISTENCE_PATH), ScriptedResult("committed")
+        )
+
+        self.assert_implemented(result)
+        self.assertEqual(self.roles(), ["implementation", "CI correction"])
+        self.assertIn(f"{CANONICAL_CHECK} concluded failure", self.sessions.prompts[1])
+        self.assertNotIn("no required current-SHA check evidence", result.stderr)
+
     def test_frontend_only_change_does_not_require_the_database_check(self):
         self.github.ci = [{CANONICAL_CHECK: "success", DATABASE_CHECK: "failure"}]
 
