@@ -9,7 +9,7 @@ macatia check --review
 ```
 
 Commit the prepared files first. The readiness check validates
-TOML and placeholders, Python and required CLI availability (and the minimum `gh` version), Git branch/remote
+TOML and placeholders, Python and required CLI availability (and the minimum `gh` version, plus `tmux` when `tmux_by_default = true`), Git branch/remote
 and clean worktree, `.macatia/` ignored by Git (any ignore source counts; the check
 never edits `.gitignore`), GitHub access/repository/trusted account/write permission/labels,
 the packaged result schema, the implement skill for each engine, the flags Macatia passes

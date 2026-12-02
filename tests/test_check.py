@@ -387,7 +387,7 @@ class ReadinessTests(unittest.TestCase):
     def declare_every_defaulted_setting(self):
         text = self.config.read_text().replace(
             "\n[labels]",
-            'review_by_default = false\nreview_mode = "child"\ncaffeinate_by_default = false\n\n[labels]',
+            'review_by_default = false\nreview_mode = "child"\ncaffeinate_by_default = false\ntmux_by_default = false\n\n[labels]',
         )
         text = text.replace("ci_checks = true\n", "ci_checks = true\nfinal_ci_check = false\n")
         self.config.write_text(text + "\n[child_session_limit]\nstandard = 5\nreviewed = 9\n")
@@ -399,7 +399,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertIn(
             "ℹ Defaulted settings macatia.toml leaves out caffeinate_by_default,"
             " child_session_limit.reviewed, child_session_limit.standard, review_by_default,"
-            " review_mode, verification.final_ci_check, so their default values are used",
+            " review_mode, tmux_by_default, verification.final_ci_check, so their default values are used",
             output,
         )
         self.assertIn("→ macatia update-config writes them", output)
@@ -759,6 +759,47 @@ class ReadinessTests(unittest.TestCase):
 
     def test_check_has_no_sleep_lock_flag(self):
         for flag in ("--caffeinate", "--no-caffeinate"):
+            with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                cli.main(["check", flag])
+            self.assertEqual(raised.exception.code, 2)
+
+    def set_tmux_by_default(self, value):
+        self.config.write_text(f"tmux_by_default = {value}\n" + self.config.read_text())
+
+    def persistent_terminal_row(self, output):
+        return [line for line in output.splitlines() if "Persistent terminal" in line]
+
+    def test_tmux_by_default_fails_when_tmux_is_missing(self):
+        self.set_tmux_by_default("true")
+        code, output = self.run_check(missing="tmux")
+        self.assertEqual(code, 1, output)
+        row = self.persistent_terminal_row(output)
+        self.assertEqual(len(row), 1, output)
+        self.assertIn("✗", row[0])
+        self.assertIn("tmux not found in PATH", output)
+        self.assertIn("install tmux, or set tmux_by_default = false", output)
+
+    def test_tmux_by_default_with_tmux_available_shows_persistent_terminal_ok(self):
+        self.set_tmux_by_default("true")
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+        row = self.persistent_terminal_row(output)
+        self.assertEqual(len(row), 1, output)
+        self.assertIn("✓", row[0])
+        self.assertIn("tmux (/tools/tmux)", row[0])
+
+    def test_no_persistent_terminal_row_without_tmux_by_default(self):
+        for setting in (None, "false"):
+            with self.subTest(setting=setting):
+                self.setUp()
+                if setting is not None:
+                    self.set_tmux_by_default(setting)
+                code, output = self.run_check(missing="tmux")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.persistent_terminal_row(output), [])
+
+    def test_check_has_no_tmux_flag(self):
+        for flag in ("--tmux", "--no-tmux"):
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
                 cli.main(["check", flag])
             self.assertEqual(raised.exception.code, 2)

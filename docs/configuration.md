@@ -48,8 +48,9 @@ Commit `macatia.toml` (and `.gitignore` when `init` changed it) and run on a cle
 
 `init` on an existing file points to `configure`: `macatia configure [--config PATH]`
 opens an existing, valid configuration and shows a menu of its sections (model
-profiles, backup, trusted authors, verification, Git, reviewed runs by default, keep the
-machine awake by default, child session limits, run worktree setup), each with its current value
+profiles, backup, trusted authors, verification, Git, reviewed runs by default, review
+mode, keep the machine awake by default, persistent terminal by default, child session
+limits, run worktree setup), each with its current value
 and `*` once changed. Pick a section to change only what it holds; nothing is
 re-detected over an existing value, and the values no section edits (label names,
 quality policy paths, display names, a correction profile distinct from
@@ -88,6 +89,8 @@ review without a review profile first asks for one, as turning on reviewed runs 
 does; going back to child review keeps the review profile.
 Keep the machine awake by default turns `caffeinate_by_default` on or off; it asks
 for nothing else.
+Persistent terminal by default turns `tmux_by_default` on or off; it asks for nothing
+else.
 Child session limits changes `standard` or `reviewed` in `[child_session_limit]`, with
 the current value as the default and the same validation as loading (an integer, at
 least 1 for standard and 2 for reviewed). `init` writes the table with its defaults.
@@ -111,10 +114,10 @@ committed from another machine): the error suggests `uv tool upgrade macatia --r
 
 A newer macatia can add a setting. `macatia check` lists the defaulted
 settings the file leaves out other than label roles (`review_by_default`,
-`review_mode`, `caffeinate_by_default`, each `child_session_limit` key, `verification.final_ci_check`) as information that
+`review_mode`, `caffeinate_by_default`, `tmux_by_default`, each `child_session_limit` key, `verification.final_ci_check`) as information that
 does not fail the check, and warns about defaulted label roles.
 `macatia update-config [--config PATH]` writes each defaulted setting the file
-leaves out, with its default value and the comment `init` writes next to it: `review_by_default`, `review_mode` and `caffeinate_by_default`
+leaves out, with its default value and the comment `init` writes next to it: `review_by_default`, `review_mode`, `caffeinate_by_default` and `tmux_by_default`
 after the last top-level setting, before the first table, each label role at
 the end of `[labels]` with its default name, and a `[child_session_limit]` table
 with `standard` and `reviewed` at the end of the file, or the limit a partial
@@ -168,6 +171,9 @@ macatia check --config review.toml
 - `caffeinate_by_default` is optional (`false` when missing). `true` makes every
   run hold a sleep lock until it ends; `macatia run --no-caffeinate` overrides
   it for one run.
+- `tmux_by_default` is optional (`false` when missing). `true` offers to restart
+  every run started outside tmux in a persistent terminal (tmux);
+  `macatia run --no-tmux` overrides it for one run.
 - `worktree_setup` is optional, with no default: a non-empty string without
   surrounding whitespace, the shell command that prepares a run worktree for
   `macatia run --worktree`, such as `pnpm install --frozen-lockfile` or

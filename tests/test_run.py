@@ -1330,11 +1330,12 @@ class RunUsageCommandLineTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(cli.main(["--help"]), 0)
         self.assertIn(
-            "run [--review | --no-review] [--caffeinate | --no-caffeinate] [--tmux] [--worktree] "
+            "run [--review | --no-review] [--caffeinate | --no-caffeinate] [--tmux | --no-tmux] [--worktree] "
             "[--config PATH] [ISSUE]\n",
             stdout.getvalue(),
         )
         self.assertIn("--tmux asks", stdout.getvalue())
+        self.assertIn("--no-tmux runs in this terminal", stdout.getvalue())
         self.assertIn("--worktree offers", stdout.getvalue())
         self.assertIn("<repository>.worktrees/issue-<run target>", stdout.getvalue())
         self.assertIn("macatia-<repository name>-<run target>", stdout.getvalue())
@@ -7171,6 +7172,20 @@ class RunTargetPickerTests(RunLevelTestCase):
 PERSISTENT_TERMINAL = f"macatia-buyr-{PARENT}"
 
 
+TMUX_BY_DEFAULT_NOTICE = (
+    "ℹ️ tmux_by_default is on in macatia.toml: this run offers a persistent terminal. "
+    "Use --no-tmux to run in this terminal."
+)
+
+
+def set_tmux_by_default(repository, value="true", path="macatia.toml"):
+    repository.edit_configuration(
+        'trusted_authors = ["lmpaul"]\n',
+        f'trusted_authors = ["lmpaul"]\ntmux_by_default = {value}\n',
+        path,
+    )
+
+
 class PersistentTerminalTests(BaseBranchTestCase):
     """`--tmux` offers to restart the run in a persistent terminal once the run target's
     startup checks pass, before the run branch offer."""
@@ -7455,6 +7470,214 @@ class PersistentTerminalTests(BaseBranchTestCase):
 
                 self.assert_completed(result, sessions=1)
                 self.assertEqual(result.persistent_terminal.checked, 0)
+
+    def enable_tmux_by_default(self, value="true", path="macatia.toml"):
+        set_tmux_by_default(self.repository, value, path)
+        git(self.repository.path, "push", "-q", "origin", "main")
+        self.base_head = self.repository.head()
+
+    def test_setting_offers_the_persistent_terminal_without_flags_and_says_so(self):
+        self.enable_tmux_by_default()
+        continuation = ScriptedContinuation(Continuation.RESTART)
+
+        result = self.start_with(PARENT, continuation=continuation)
+
+        self.assert_restarted(result, f"macatia run {PARENT}")
+        self.assertEqual(continuation.asked, [PERSISTENT_TERMINAL])
+        self.assertEqual(result.stdout.count(TMUX_BY_DEFAULT_NOTICE), 1)
+        self.assertLess(
+            result.stdout.index(TMUX_BY_DEFAULT_NOTICE),
+            result.stdout.index(f"🔁 Restarting the run in {PERSISTENT_TERMINAL}."),
+        )
+
+    def test_setting_with_the_tmux_flag_offers_the_persistent_terminal_without_the_notice(self):
+        self.enable_tmux_by_default()
+        continuation = ScriptedContinuation(Continuation.RESTART)
+
+        result = self.start_with("--tmux", PARENT, continuation=continuation)
+
+        self.assert_restarted(result, f"macatia run {PARENT}")
+        self.assertNotIn("tmux_by_default", result.stdout + result.stderr)
+
+    def test_no_tmux_flag_overrides_the_setting_and_is_accepted_without_it(self):
+        for value in ("true", "false", None):
+            for arguments in (("--no-tmux", PARENT), (PARENT, "--no-tmux"),
+                              ("--review", PARENT, "--no-tmux")):
+                with self.subTest(value=value, arguments=arguments):
+                    self.setUp()
+                    if value is not None:
+                        self.enable_tmux_by_default(value)
+                    mode = loop_core.REVIEWED_RUN if "--review" in arguments else loop_core.STANDARD_RUN
+                    results = passing_child_results(mode)
+                    continuation = ScriptedContinuation(Continuation.RESTART)
+                    confirm = ScriptedConfirm(CREATE)
+
+                    result = self.start_with(
+                        *arguments, continuation=continuation, confirm=confirm,
+                        results=results,
+                    )
+
+                    self.assert_completed(result, sessions=len(results))
+                    self.assertEqual(continuation.asked, [])
+                    self.assertEqual(result.persistent_terminal.checked, 0)
+                    self.assertEqual(result.persistent_terminal.restarts, [])
+                    self.assertNotIn("tmux_by_default", result.stdout + result.stderr)
+
+    def test_rerun_command_keeps_the_no_tmux_flag(self):
+        self.enable_tmux_by_default()
+
+        result = self.start_with(
+            "--no-tmux", PARENT,
+            continuation=ScriptedContinuation(Continuation.RESTART),
+            confirm=ScriptedConfirm(CREATE),
+            results=[ScriptedResult("blocked", "Stuck.")],
+        )
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn(f"run `macatia run --no-tmux {PARENT}` again.", result.stderr)
+
+    def test_setting_off_without_flags_never_checks_or_offers_the_persistent_terminal(self):
+        self.enable_tmux_by_default("false")
+        continuation = ScriptedContinuation(Continuation.RESTART)
+
+        result = self.start_with(
+            PARENT, continuation=continuation, confirm=ScriptedConfirm(CREATE),
+            results=[ScriptedResult("committed")],
+        )
+
+        self.assert_completed(result, sessions=1)
+        self.assertEqual(continuation.asked, [])
+        self.assertEqual(result.persistent_terminal.checked, 0)
+        self.assertNotIn("tmux_by_default", result.stdout + result.stderr)
+
+    def test_tmux_and_no_tmux_together_are_a_usage_error(self):
+        for arguments in (
+            ("--tmux", "--no-tmux", PARENT),
+            ("--no-tmux", PARENT, "--tmux"),
+            (PARENT, "--tmux", "--review", "--no-tmux"),
+        ):
+            for setting in ("true", "false"):
+                with self.subTest(arguments=arguments, setting=setting):
+                    self.setUp()
+                    self.enable_tmux_by_default(setting)
+
+                    result = self.start_with(*arguments, continuation=ScriptedContinuation(Continuation.RESTART))
+
+                    self.assertEqual(result.exit_code, 2)
+                    self.assertIn("argument --no-tmux: not allowed with argument --tmux", result.stderr)
+                    self.assertEqual(result.persistent_terminal.restarts, [])
+
+    def test_setting_that_is_not_a_toml_boolean_stops_before_offering_the_persistent_terminal(self):
+        for value in ('"true"', "1", "[]"):
+            for flags in ((), ("--no-tmux",)):
+                with self.subTest(value=value, flags=flags):
+                    self.setUp()
+                    self.enable_tmux_by_default(value)
+                    continuation = ScriptedContinuation(Continuation.RESTART)
+
+                    result = self.start_with(*flags, PARENT, continuation=continuation)
+
+                    self.assert_nothing_changed(result, "configuration.tmux_by_default must be a boolean")
+                    self.assertEqual(continuation.asked, [])
+                    self.assertNotIn(TMUX_BY_DEFAULT_NOTICE, result.stdout)
+
+    def test_setting_in_the_configuration_given_by_config_offers_the_persistent_terminal(self):
+        (self.repository.path / "config").mkdir()
+        git(self.repository.path, "mv", "macatia.toml", "config/macatia.toml")
+        git(self.repository.path, "commit", "-q", "-m", "Move the Macatia configuration")
+        self.enable_tmux_by_default(path="config/macatia.toml")
+
+        result = self.start_with(
+            "--config", "config/macatia.toml", PARENT,
+            continuation=ScriptedContinuation(Continuation.RESTART),
+        )
+
+        self.assert_restarted(result, f"macatia run --config config/macatia.toml {PARENT}")
+        self.assertEqual(result.stdout.count(TMUX_BY_DEFAULT_NOTICE), 1)
+
+    def test_setting_continues_in_place_when_already_inside_tmux(self):
+        self.enable_tmux_by_default()
+        self.sessions = ScriptedSessions(self.repository, ScriptedResult("committed"))
+        continuation = ScriptedContinuation(Continuation.RESTART)
+
+        result = start_run(
+            self.repository, self.github, self.sessions, PARENT,
+            confirm=ScriptedConfirm(CREATE), choose_continuation=continuation, terminal=True,
+            persistent_terminal_unavailability=Unavailability.INSIDE_TMUX,
+        )
+
+        self.assert_completed(result, sessions=1)
+        self.assertEqual(continuation.asked, [])
+        self.assertEqual(result.persistent_terminal.restarts, [])
+        self.assertNotIn(TMUX_BY_DEFAULT_NOTICE, result.stdout)
+
+    def test_explicit_tmux_flag_still_stops_inside_tmux_even_when_setting_is_on(self):
+        self.enable_tmux_by_default()
+        self.sessions = ScriptedSessions(self.repository)
+
+        result = start_run(
+            self.repository, self.github, self.sessions, "--tmux", PARENT,
+            choose_continuation=ScriptedContinuation(Continuation.RESTART), terminal=True,
+            persistent_terminal_unavailability=Unavailability.INSIDE_TMUX,
+        )
+
+        self.assert_nothing_changed(result, "already inside tmux: run without --tmux")
+
+    def test_setting_stops_when_tmux_is_missing_or_outside_a_terminal(self):
+        tmux_not_found = "tmux not found: install tmux, or run with --no-tmux"
+        needs_a_terminal = "tmux_by_default needs a terminal: run in a terminal, or with --no-tmux"
+        for unavailability, terminal, error in (
+            (Unavailability.TMUX_NOT_FOUND, True, tmux_not_found),
+            (None, False, needs_a_terminal),
+        ):
+            with self.subTest(error=error):
+                self.setUp()
+                self.enable_tmux_by_default()
+                self.sessions = ScriptedSessions(self.repository)
+                choose = ScriptedChoice(PARENT) if terminal else None
+                continuation = ScriptedContinuation(Continuation.RESTART) if terminal else None
+                issue = () if terminal else (PARENT,)
+
+                result = start_run(
+                    self.repository, self.github, self.sessions,
+                    "--caffeinate", *issue,
+                    choose_run_target=choose, choose_continuation=continuation,
+                    persistent_terminal_unavailability=unavailability,
+                )
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertEqual(result.stderr.count(error), 1, result.stderr)
+                self.assertEqual(self.github.opened_for, [])
+                self.assertEqual(result.sleep_lock.taken, 0)
+                self.assertEqual(result.persistent_terminal.restarts, [])
+                if terminal:
+                    self.assertEqual(choose.offered, [])
+                    self.assertEqual(continuation.asked, [])
+
+    def test_setting_stops_on_an_existing_persistent_terminal_and_omits_flags_when_continued_here(self):
+        self.enable_tmux_by_default()
+
+        stopped = self.start_with(
+            PARENT, continuation=ScriptedContinuation(Continuation.RESTART),
+            existing_persistent_terminals=[PERSISTENT_TERMINAL],
+        )
+
+        self.assert_nothing_changed(
+            stopped,
+            f"{PERSISTENT_TERMINAL} already exists: attach to it with "
+            f"tmux attach -t {PERSISTENT_TERMINAL}, or end it first",
+        )
+
+        continued = self.start_with(
+            PARENT,
+            continuation=ScriptedContinuation(Continuation.CONTINUE_HERE),
+            confirm=ScriptedConfirm(CREATE),
+            results=[ScriptedResult("blocked", "Stuck.")],
+        )
+
+        self.assertEqual(continued.exit_code, 1)
+        self.assertIn(f"run `macatia run {PARENT}` again.", continued.stderr)
+        self.assertNotIn("--no-tmux", continued.stderr)
 
 
 class RunWorktreeTestCase(BaseBranchTestCase):
@@ -7826,6 +8049,40 @@ class RunWorktreeWithPersistentTerminalTests(RunWorktreeTestCase):
             result, "--tmux needs a terminal: run in a terminal, or without --tmux"
         )
         self.assertEqual(self.github.opened_for, [])
+
+    def test_setting_with_worktree_restarts_once_and_continue_here_passes_no_tmux(self):
+        git(self.repository.path, "switch", "-q", "main")
+        set_tmux_by_default(self.repository)
+        git(self.repository.path, "push", "-q", "origin", "main")
+        self.base_head = self.repository.head()
+        git(self.repository.path, "switch", "-q", "feature")
+        git(self.repository.path, "rebase", "-q", "main")
+
+        continuation = ScriptedContinuation(Continuation.RESTART)
+        result = self.start_with(
+            "--worktree", PARENT, confirm=ScriptedConfirm(CREATE), continuation=continuation,
+        )
+
+        self.assertEqual(result.exit_code, 0, result.stderr)
+        self.assertEqual(
+            result.persistent_terminal.restarts,
+            [Restart(PERSISTENT_TERMINAL, f"macatia run --worktree {PARENT}",
+                     self.run_worktree, sleep_lock_held=False)],
+        )
+
+        git(self.repository.path, "worktree", "remove", str(self.run_worktree))
+        git(self.repository.path, "branch", "-q", "-D", RUN_BRANCH)
+        continued = self.start_with(
+            "--worktree", PARENT, confirm=ScriptedConfirm(CREATE),
+            continuation=ScriptedContinuation(Continuation.CONTINUE_HERE),
+        )
+
+        self.assertEqual(continued.exit_code, 0, continued.stderr)
+        self.assertEqual(
+            continued.persistent_terminal.restarts,
+            [Restart(None, f"macatia run --no-tmux --worktree {PARENT}",
+                     self.run_worktree, sleep_lock_held=False)],
+        )
 
 
 class ExistingRunWorktreeTests(RunWorktreeTestCase):

@@ -60,6 +60,7 @@ from .keep_awake import keep_awake
 from .persistent_terminal import (
     Continuation,
     PersistentTerminal,
+    Unavailability,
     already_exists,
     persistent_terminal_name,
     restart_here,
@@ -216,6 +217,10 @@ REVIEW_MODE_NOTICES = {
 CAFFEINATE_BY_DEFAULT_NOTICE = (
     "ℹ️ caffeinate_by_default is on in macatia.toml: this run holds a sleep lock until it "
     "ends. Use --no-caffeinate to let the machine sleep."
+)
+TMUX_BY_DEFAULT_NOTICE = (
+    "ℹ️ tmux_by_default is on in macatia.toml: this run offers a persistent terminal. "
+    "Use --no-tmux to run in this terminal."
 )
 
 
@@ -1451,14 +1456,14 @@ def parse_arguments(
 ) -> argparse.Namespace:
     """Read the run's arguments; `--review` and `--no-review`, accepted in any position, are
     `review` and `no_review`, and together a usage error. So are `--caffeinate` and
-    `--no-caffeinate`, as `caffeinate` and `no_caffeinate`. `--tmux` and `--worktree`, in
-    any position too, are `tmux` and `worktree`. Without the run target `ISSUE`,
-    `parent_issue` is None, a usage error when `issue_required`."""
+    `--no-caffeinate`, as `caffeinate` and `no_caffeinate`, and `--tmux` and `--no-tmux`, as
+    `tmux` and `no_tmux`. `--worktree`, in any position too, is `worktree`. Without the run
+    target `ISSUE`, `parent_issue` is None, a usage error when `issue_required`."""
     flags = [flag for flag in ("--review", "--no-review") if flag in argv]
     sleep_lock_flags = [flag for flag in ("--caffeinate", "--no-caffeinate") if flag in argv]
-    tmux = "--tmux" in argv
+    tmux_flags = [flag for flag in ("--tmux", "--no-tmux") if flag in argv]
     worktree = "--worktree" in argv
-    read = {*flags, *sleep_lock_flags, "--tmux", "--worktree"}
+    read = {*flags, *sleep_lock_flags, *tmux_flags, "--worktree"}
     argv = [argument for argument in argv if argument not in read]
     parser = argparse.ArgumentParser(
         prog=None if prog is None else " ".join([prog, *flags]),
@@ -1476,6 +1481,8 @@ def parse_arguments(
         parser.error("argument --no-review: not allowed with argument --review")
     if len(sleep_lock_flags) == 2:
         parser.error("argument --no-caffeinate: not allowed with argument --caffeinate")
+    if len(tmux_flags) == 2:
+        parser.error("argument --no-tmux: not allowed with argument --tmux")
     arguments = parser.parse_args(
         argv,
         argparse.Namespace(
@@ -1483,7 +1490,8 @@ def parse_arguments(
             no_review="--no-review" in flags,
             caffeinate="--caffeinate" in sleep_lock_flags,
             no_caffeinate="--no-caffeinate" in sleep_lock_flags,
-            tmux=tmux,
+            tmux="--tmux" in tmux_flags,
+            no_tmux="--no-tmux" in tmux_flags,
             worktree=worktree,
         ),
     )
@@ -1659,14 +1667,25 @@ def offer_run_branch(state: RunState, parent_issue: int) -> str:
     return run_branch
 
 
-def require_persistent_terminal(state: RunState) -> None:
-    """Stop a `--tmux` run that cannot restart in a persistent terminal: without tmux, inside
-    tmux, or outside a terminal, where there is no continuation choice."""
+def require_persistent_terminal(state: RunState, *, by_setting: bool = False) -> bool:
+    """Ensure a persistent terminal can be used; return False only when `by_setting` finds
+    the run already inside tmux, which needs no new persistent terminal.
+
+    Without tmux or outside a terminal (or inside tmux when `--tmux` was passed), stop
+    with an error telling what to do.
+    """
     unavailability = state.adapters.persistent_terminal.unavailable()
+    if unavailability is Unavailability.INSIDE_TMUX and by_setting:
+        return False
     if unavailability is not None:
+        if by_setting and unavailability is Unavailability.TMUX_NOT_FOUND:
+            raise MacatiaError("tmux not found: install tmux, or run with --no-tmux")
         raise MacatiaError(str(unavailability))
     if state.adapters.choose_continuation is None:
+        if by_setting:
+            raise MacatiaError("tmux_by_default needs a terminal: run in a terminal, or with --no-tmux")
         raise MacatiaError("--tmux needs a terminal: run in a terminal, or without --tmux")
+    return True
 
 
 def require_no_existing_persistent_terminal(state: RunState, parent_issue: int) -> str:
@@ -1925,10 +1944,16 @@ def restart_in_run_worktree(state: RunState, directory: pathlib.Path) -> None:
     """Release what startup holds until the end, then restart the run in the run worktree
     `directory`, in this terminal; returns only with a fake adapter."""
     assert state.rerun_command is not None
+    command = state.rerun_command
+    if state.offer_persistent_terminal and state.config.tmux_by_default:
+        parts = shlex.split(command)
+        index = parts.index("--worktree")
+        # The person already chose Continue here; do not ask again in the worktree.
+        command = shlex.join([*parts[:index], "--no-tmux", *parts[index:]])
     # Replacing the process keeps its PID: a held sleep lock would last the whole run.
     state.held_until_the_end.close()
     print(f"🔁 Restarting the run in the run worktree {directory}.", flush=True)
-    state.adapters.restart_here(state.rerun_command, directory)
+    state.adapters.restart_here(command, directory)
 
 
 def switch_to_run_branch(
@@ -4600,6 +4625,9 @@ def main(
             )
     except MacatiaConfigError as error:
         raise MacatiaError(str(error)) from error
+    tmux_by_setting = configuration.tmux_by_default and not (arguments.tmux or arguments.no_tmux)
+    if tmux_by_setting:
+        state.offer_persistent_terminal = require_persistent_terminal(state, by_setting=True)
     caffeinated_by_setting = configuration.caffeinate_by_default and not (
         arguments.caffeinate or arguments.no_caffeinate
     )
@@ -4619,6 +4647,8 @@ def main(
         print(REVIEW_MODE_NOTICES[configuration.review_mode], flush=True)
     if caffeinated_by_setting:
         print(CAFFEINATE_BY_DEFAULT_NOTICE, flush=True)
+    if tmux_by_setting and state.offer_persistent_terminal:
+        print(TMUX_BY_DEFAULT_NOTICE, flush=True)
     state.loaded_config = configuration
     state.loaded_github = state.adapters.github(
         state.repository_root, configuration.repository
@@ -4658,6 +4688,7 @@ def rerun_command(arguments: argparse.Namespace, parent_issue: int | None) -> st
         *(["--no-review"] if arguments.no_review else []),
         *(["--caffeinate"] if arguments.caffeinate else []),
         *(["--no-caffeinate"] if arguments.no_caffeinate else []),
+        *(["--no-tmux"] if arguments.no_tmux else []),
         *(["--worktree"] if arguments.worktree else []),
         *(["--config", str(arguments.config)] if arguments.config != DEFAULT_CONFIG_PATH else []),
         *([str(parent_issue)] if parent_issue is not None else []),
@@ -4893,8 +4924,10 @@ def run(
     without either, the configuration's `review_by_default` decides. `--caffeinate`
     holds the sleep lock from once the configuration is loaded until the run
     ends, `--no-caffeinate` does not; without either, the configuration's
-    `caffeinate_by_default` decides. Usage errors name the program `prog`,
-    followed by the review flags given, not the sleep lock flags.
+    `caffeinate_by_default` decides. `--tmux` offers a persistent terminal, `--no-tmux`
+    runs in this terminal; without either, the configuration's `tmux_by_default` decides
+    when outside tmux. Usage errors name the program `prog`, followed by the review flags
+    given, not the sleep lock or tmux flags.
     The run reaches GitHub and agents through adapters. SIGINT, SIGTERM, and
     SIGHUP release the child it is working on, then end it with an interrupted
     terminal summary and the shell's exit code for the signal.

@@ -35,7 +35,11 @@ CAFFEINATE = """\
 # true makes every run hold a sleep lock; macatia run --no-caffeinate overrides it.
 caffeinate_by_default = false
 """
-TOP_LEVEL = REVIEW + REVIEW_MODE + CAFFEINATE
+TMUX = """\
+# true offers to restart every run in a persistent terminal (tmux); macatia run --no-tmux overrides it.
+tmux_by_default = false
+"""
+TOP_LEVEL = REVIEW + REVIEW_MODE + CAFFEINATE + TMUX
 LIMITS_COMMENT = """\
 # The most agent sessions one child may receive in a run. The correction limit (three corrections)
 # bounds a child at 4 sessions in a standard run and 8 in a reviewed run, so higher values have no effect.
@@ -171,10 +175,11 @@ class UpdateConfigTests(unittest.TestCase):
     def test_missing_top_level_settings_are_added_before_the_first_table_with_their_comments(self):
         declared = self.config.read_text()
         for kept, completed, added in (
-            ("", TOP_LEVEL, ["review_by_default = false", 'review_mode = "child"', "caffeinate_by_default = false"]),
-            (REVIEW + REVIEW_MODE, TOP_LEVEL, ["caffeinate_by_default = false"]),
-            (REVIEW + CAFFEINATE, REVIEW + CAFFEINATE + REVIEW_MODE, ['review_mode = "child"']),
-            (REVIEW_MODE + CAFFEINATE, REVIEW_MODE + CAFFEINATE + REVIEW, ["review_by_default = false"]),
+            ("", TOP_LEVEL, ["review_by_default = false", 'review_mode = "child"', "caffeinate_by_default = false", "tmux_by_default = false"]),
+            (REVIEW + REVIEW_MODE + CAFFEINATE, TOP_LEVEL, ["tmux_by_default = false"]),
+            (REVIEW + REVIEW_MODE + TMUX, REVIEW + REVIEW_MODE + TMUX + CAFFEINATE, ["caffeinate_by_default = false"]),
+            (REVIEW + CAFFEINATE + TMUX, REVIEW + CAFFEINATE + TMUX + REVIEW_MODE, ['review_mode = "child"']),
+            (REVIEW_MODE + CAFFEINATE + TMUX, REVIEW_MODE + CAFFEINATE + TMUX + REVIEW, ["review_by_default = false"]),
         ):
             with self.subTest(added=added):
                 self.config.write_text(declared.replace(TOP_LEVEL, kept))
@@ -199,7 +204,7 @@ class UpdateConfigTests(unittest.TestCase):
         code, output = self.run_update()
 
         self.assertEqual(code, 0, output)
-        self.assertEqual(self.config.read_text(), text.replace(CAFFEINATE, CAFFEINATE + REVIEW_MODE))
+        self.assertEqual(self.config.read_text(), text.replace(TMUX, TMUX + REVIEW_MODE))
         self.assertEqual(
             [line for line in output.splitlines() if "added" in line],
             ['✓ macatia.toml: added review_mode = "child"'],
@@ -260,7 +265,7 @@ class UpdateConfigTests(unittest.TestCase):
         code, output = self.run_update()
 
         self.assertEqual(code, 1)
-        self.assertIn("cannot add review_by_default, review_mode, caffeinate_by_default to this file's layout: add them by hand", output)
+        self.assertIn("cannot add review_by_default, review_mode, caffeinate_by_default, tmux_by_default to this file's layout: add them by hand", output)
         self.assertEqual(self.config.read_text(), text)
 
     def test_top_level_settings_and_label_roles_are_added_together(self):
@@ -279,6 +284,7 @@ class UpdateConfigTests(unittest.TestCase):
             "✓ macatia.toml: added review_by_default = false\n"
             '✓ macatia.toml: added review_mode = "child"\n'
             "✓ macatia.toml: added caffeinate_by_default = false\n"
+            "✓ macatia.toml: added tmux_by_default = false\n"
             '✓ macatia.toml: added standalone = "standalone"\n',
             output,
         )

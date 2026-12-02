@@ -128,6 +128,10 @@ SECTIONS: dict[str, tuple[Callable[[MacatiaConfig], str], Callable[[str], bool]]
         lambda config: _on(config.caffeinate_by_default),
         lambda key: key == "caffeinate_by_default",
     ),
+    "Persistent terminal by default": (
+        lambda config: _on(config.tmux_by_default),
+        lambda key: key == "tmux_by_default",
+    ),
     "Child session limits": (
         lambda config: f"standard {config.child_session_limits.standard} · reviewed {config.child_session_limits.reviewed}",
         lambda key: key.startswith("child_session_limit."),
@@ -146,6 +150,7 @@ def _toml_values(config: MacatiaConfig, root: pathlib.Path) -> dict[str, str]:
         "review_by_default": str(config.review_by_default).lower(),
         "review_mode": config.review_mode,
         "caffeinate_by_default": str(config.caffeinate_by_default).lower(),
+        "tmux_by_default": str(config.tmux_by_default).lower(),
         **{f"labels.{key}": value for key, value in config.labels.items()},
         **{
             f"child_session_limit.{key}": str(getattr(config.child_session_limits, key))
@@ -435,21 +440,48 @@ def _edit_review_mode(prompter: Prompter, config: MacatiaConfig, state: EditStat
     return dataclasses.replace(config, review_mode=mode)
 
 
-def _edit_caffeinate_by_default(prompter: Prompter, config: MacatiaConfig, state: EditState) -> MacatiaConfig:
-    enabled = config.caffeinate_by_default
+def _edit_toggle(
+    prompter: Prompter,
+    config: MacatiaConfig,
+    field: str,
+    title: str,
+    *,
+    turn_off: str,
+    turn_on: str,
+) -> MacatiaConfig:
+    """Toggle a boolean setting on or off with one confirmation choice."""
+    enabled = getattr(config, field)
     answer = prompter.choice(
-        f"Keep the machine awake by default: {_on(enabled)} — what do you want to do?",
-        [
-            ("Turn off", "runs hold no sleep lock unless started with --caffeinate") if enabled
-            else ("Turn on", "every run holds a sleep lock unless started with --no-caffeinate"),
-            (BACK, ""),
-        ],
+        f"{title}: {_on(enabled)} — what do you want to do?",
+        [("Turn off", turn_off) if enabled else ("Turn on", turn_on), (BACK, "")],
         BACK,
     )
     if answer == BACK:
         return config
-    prompter.say(f"  Keep the machine awake by default {_on(not enabled)}")
-    return dataclasses.replace(config, caffeinate_by_default=not enabled)
+    prompter.say(f"  {title} {_on(not enabled)}")
+    return dataclasses.replace(config, **{field: not enabled})
+
+
+def _edit_caffeinate_by_default(prompter: Prompter, config: MacatiaConfig, state: EditState) -> MacatiaConfig:
+    return _edit_toggle(
+        prompter,
+        config,
+        "caffeinate_by_default",
+        "Keep the machine awake by default",
+        turn_off="runs hold no sleep lock unless started with --caffeinate",
+        turn_on="every run holds a sleep lock unless started with --no-caffeinate",
+    )
+
+
+def _edit_tmux_by_default(prompter: Prompter, config: MacatiaConfig, state: EditState) -> MacatiaConfig:
+    return _edit_toggle(
+        prompter,
+        config,
+        "tmux_by_default",
+        "Persistent terminal by default",
+        turn_off="runs stay in this terminal unless started with --tmux",
+        turn_on="every run outside tmux offers a persistent terminal unless started with --no-tmux",
+    )
 
 
 def _child_session_limit_error(key: str, value: str) -> str | None:
@@ -575,6 +607,7 @@ EDITORS: dict[str, Callable[[Prompter, MacatiaConfig, EditState], MacatiaConfig]
     "Reviewed runs by default": _edit_review_by_default,
     "Review mode": _edit_review_mode,
     "Keep the machine awake by default": _edit_caffeinate_by_default,
+    "Persistent terminal by default": _edit_tmux_by_default,
     "Child session limits": _edit_child_session_limits,
     "Run worktree setup": _edit_worktree_setup,
 }

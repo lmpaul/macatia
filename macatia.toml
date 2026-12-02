@@ -10,6 +10,8 @@ review_by_default = true
 review_mode = "final"
 # true makes every run hold a sleep lock; macatia run --no-caffeinate overrides it.
 caffeinate_by_default = false
+# true offers to restart every run in a persistent terminal (tmux); macatia run --no-tmux overrides it.
+tmux_by_default = false
 
 [labels]
 needs_triage = "needs-triage"

@@ -154,6 +154,8 @@ class MacatiaConfig:
     review_mode: str = CHILD_REVIEW
     # Makes a run without --caffeinate or --no-caffeinate hold the sleep lock.
     caffeinate_by_default: bool = False
+    # Makes a run without --tmux or --no-tmux offer a persistent terminal when outside tmux.
+    tmux_by_default: bool = False
     child_session_limits: ChildSessionLimits = ChildSessionLimits()
     # The shell command that prepares a run worktree; None when the file leaves it out.
     worktree_setup: str | None = None
@@ -315,6 +317,7 @@ def load_config(
             "review_by_default",
             "review_mode",
             "caffeinate_by_default",
+            "tmux_by_default",
             "child_session_limit",
             "worktree_setup",
         },
@@ -353,6 +356,9 @@ def load_config(
     caffeinate_by_default = values.get("caffeinate_by_default", False)
     if not isinstance(caffeinate_by_default, bool):
         raise MacatiaConfigError("configuration.caffeinate_by_default must be a boolean")
+    tmux_by_default = values.get("tmux_by_default", False)
+    if not isinstance(tmux_by_default, bool):
+        raise MacatiaConfigError("configuration.tmux_by_default must be a boolean")
 
     worktree_setup = values.get("worktree_setup")
     if worktree_setup is not None:
@@ -378,7 +384,7 @@ def load_config(
     )
     child_session_limit_values = values.get("child_session_limit", {})
     defaulted_settings = frozenset(
-        {"review_by_default", "review_mode", "caffeinate_by_default"} - set(values)
+        {"review_by_default", "review_mode", "caffeinate_by_default", "tmux_by_default"} - set(values)
         | {
             f"child_session_limit.{key}"
             for key in DEFAULT_CHILD_SESSION_LIMITS
@@ -444,6 +450,7 @@ def load_config(
         review_by_default=review_by_default,
         review_mode=review_mode,
         caffeinate_by_default=caffeinate_by_default,
+        tmux_by_default=tmux_by_default,
         child_session_limits=child_session_limits,
         worktree_setup=worktree_setup,
         defaulted_settings=defaulted_settings

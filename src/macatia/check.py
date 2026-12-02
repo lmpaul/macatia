@@ -472,6 +472,17 @@ def readiness(root, config_path, *, with_review, console, confirm, command, chec
             report.add("warn", "Sleep lock", f"{problem}; the machine may sleep during runs", fix)
         else:
             report.add("ok", "Sleep lock", helper)
+    if config.tmux_by_default:
+        tmux = shutil.which("tmux")
+        if tmux:
+            report.add("ok", "Persistent terminal", f"tmux ({tmux})")
+        else:
+            report.add(
+                "fail",
+                "Persistent terminal",
+                "tmux not found in PATH",
+                "install tmux, or set tmux_by_default = false",
+            )
 
     report.section("Git")
     if "git" not in available:

@@ -498,6 +498,7 @@ TOP_LEVEL_COMMENTS = {
         " (one review of the whole run target)."
     ),
     "caffeinate_by_default": "# true makes every run hold a sleep lock; macatia run --no-caffeinate overrides it.",
+    "tmux_by_default": "# true offers to restart every run in a persistent terminal (tmux); macatia run --no-tmux overrides it.",
 }
 
 

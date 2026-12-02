@@ -31,6 +31,8 @@ review_by_default = false
 review_mode = "child"
 # true makes every run hold a sleep lock; macatia run --no-caffeinate overrides it.
 caffeinate_by_default = false
+# true offers to restart every run in a persistent terminal (tmux); macatia run --no-tmux overrides it.
+tmux_by_default = false
 
 [labels]
 needs_triage = "needs-triage"
@@ -100,6 +102,8 @@ review_by_default = false
 review_mode = "child"
 # true makes every run hold a sleep lock; macatia run --no-caffeinate overrides it.
 caffeinate_by_default = false
+# true offers to restart every run in a persistent terminal (tmux); macatia run --no-tmux overrides it.
+tmux_by_default = false
 
 [labels]
 needs_triage = "triage: new"
@@ -234,6 +238,7 @@ class InitTests(unittest.TestCase):
         self.assertFalse(config.review_by_default)
         self.assertEqual(config.review_mode, "child")
         self.assertFalse(config.caffeinate_by_default)
+        self.assertFalse(config.tmux_by_default)
         self.assertEqual(config.defaulted_settings, frozenset())
 
     def test_a_terminal_sees_gh_and_git_at_work_never_during_a_question(self):

@@ -8,6 +8,7 @@ macatia run --no-review 123  # standard run, even when review_by_default = true
 macatia run --caffeinate 123 # keep the machine awake until the run ends
 macatia run --no-caffeinate 123 # let it sleep, even when caffeinate_by_default = true
 macatia run --tmux 123       # offer to restart the run in a persistent terminal (tmux)
+macatia run --no-tmux 123    # run in this terminal, even when tmux_by_default = true
 macatia run --worktree 123   # run in a run worktree, away from your own checkout
 ```
 
@@ -410,7 +411,19 @@ reading the configuration or GitHub and without taking the sleep lock:
 - `--tmux needs a terminal: run in a terminal, or without --tmux`, when stdin
   or stdout is not a terminal.
 
-`macatia check` does not require tmux.
+`macatia check` does not require tmux unless `tmux_by_default = true`.
+
+With `tmux_by_default = true` in `macatia.toml`, every run started outside tmux
+offers the persistent terminal without `--tmux`, and says so once at startup;
+when already inside tmux, it continues in place without asking.
+`macatia run --no-tmux` runs in this terminal instead. `--no-tmux` is also
+accepted when the setting is off, and `--tmux` offers the persistent terminal
+whatever the setting, without the notice (and still stops when already inside
+tmux). `--tmux` together with `--no-tmux` is a usage error. Without `--tmux` or
+`--no-tmux`, when `tmux_by_default = true` and the run is outside tmux, missing
+`tmux` stops with `tmux not found: install tmux, or run with --no-tmux`, and
+running outside a terminal stops with
+`tmux_by_default needs a terminal: run in a terminal, or with --no-tmux`.
 
 ## Run worktree: `--worktree`
 
