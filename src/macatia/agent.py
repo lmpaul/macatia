@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 import pathlib
+from typing import Any
 
 from .config import AgentProfile
+from .sanitize import sanitized_text
+
+MAX_RESULT_EXCERPT = 300
 
 
 def session_prompt(engine: str, prompt: str) -> str:
@@ -43,6 +47,10 @@ def agent_command(
         "claude", "-p", "--model", profile.name,
         "--effort", profile.reasoning_effort,
         "--dangerously-skip-permissions",
+        # Claude Code waits for a scheduled wakeup before it exits, and the reply to it
+        # replaces the session's structured result. The flag takes several values: keep
+        # another flag after it, or it takes the prompt as a tool name.
+        "--disallowedTools", "ScheduleWakeup",
         "--output-format", "json",
         "--json-schema", claude_json_schema(schema_path),
         "--append-system-prompt",
@@ -63,6 +71,24 @@ def engine_help_command_and_flags(
     return [*command[:command.index(flags[0])], "--help"], flags
 
 
+def missing_result_detail(envelope: dict[str, Any]) -> str:
+    """How the session ended, on one line: this reaches GitHub comments and run.json."""
+    details = [
+        f"{field}={envelope[field]}"
+        for field in ("subtype", "terminal_reason", "stop_reason", "num_turns", "result_index")
+        if envelope.get(field) is not None
+    ]
+    if envelope.get("result") is not None:
+        # Redact before cutting, so that no secret is cut into a form redaction misses.
+        excerpt = " ".join(sanitized_text(str(envelope["result"])).split())
+        if len(excerpt) > MAX_RESULT_EXCERPT:
+            excerpt = excerpt[:MAX_RESULT_EXCERPT] + "…"
+        # A code span keeps mentions and cut Markdown or HTML inert on GitHub.
+        excerpt = excerpt.replace("`", "'")
+        details.append(f"result=`{excerpt}`" if excerpt else "result is empty")
+    return f": {', '.join(details)}" if details else ""
+
+
 def write_agent_result(engine: str, stdout: str, output_path: pathlib.Path) -> None:
     """Claude wraps its schema result; Codex already writes the result file."""
     if engine != "claude":
@@ -77,5 +103,7 @@ def write_agent_result(engine: str, stdout: str, output_path: pathlib.Path) -> N
         raise ValueError("Claude Code reported an error; inspect retained session output")
     result = envelope.get("structured_output")
     if not isinstance(result, dict):
-        raise ValueError("Claude Code did not return a structured_output object")
+        raise ValueError(
+            "Claude Code did not return a structured_output object" + missing_result_detail(envelope)
+        )
     output_path.write_text(json.dumps(result), encoding="utf-8")

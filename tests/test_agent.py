@@ -30,6 +30,8 @@ SYSTEM_PROMPT = (
     "Work in the current repository; leave pushing and GitHub mutations to Macatia."
 )
 
+MISSING_RESULT = "Claude Code did not return a structured_output object"
+
 
 class NoSubprocessTestCase(unittest.TestCase):
     def setUp(self):
@@ -81,12 +83,26 @@ class CommandTranslationTests(NoSubprocessTestCase):
                 "claude", "-p", "--model", "opus",
                 "--effort", "medium",
                 "--dangerously-skip-permissions",
+                "--disallowedTools", "ScheduleWakeup",
                 "--output-format", "json",
                 "--json-schema", json.dumps(schema),
                 "--append-system-prompt", SYSTEM_PROMPT,
                 "/implement issue #7",
             ],
         )
+
+    def test_claude_command_ends_with_the_intact_prompt_after_a_single_value_option(self):
+        profile = AgentProfile("opus", "Opus", "medium", "claude")
+        prompt = "/implement issue #7\n\n--not-a-flag, \"quoted\" and 'spaced' text"
+
+        command = agent_command(profile, prompt, REPOSITORY, OUTCOME_SCHEMA_PATH, OUTPUT)
+
+        self.assertEqual(command[-1], prompt)
+        self.assertEqual(command.count(prompt), 1)
+        # --disallowedTools takes every value up to the next flag: the prompt must not be one.
+        denied = command.index("--disallowedTools")
+        self.assertEqual(command[denied + 1], "ScheduleWakeup")
+        self.assertTrue(command[denied + 2].startswith("--"))
 
     def test_implement_prefix_is_translated_for_claude_only(self):
         prompt = "$implement issue #7\n\nShared context"
@@ -147,10 +163,56 @@ class ResultParsingTests(NoSubprocessTestCase):
 
         self.assert_claude_rejected(stdout, "Claude Code reported an error; inspect retained session output")
 
-    def test_missing_structured_output_is_rejected(self):
-        stdout = self.changed_envelope(lambda envelope: envelope.pop("structured_output"))
+    def missing_result_message(self, **fields):
+        """The error for an envelope without structured_output that holds only `fields`."""
+        with self.assertRaises(ValueError) as raised:
+            write_agent_result("claude", json.dumps({"is_error": False, **fields}), self.output_path)
+        self.assertFalse(self.output_path.exists())
+        return str(raised.exception)
 
-        self.assert_claude_rejected(stdout, "Claude Code did not return a structured_output object")
+    def test_missing_structured_output_is_rejected(self):
+        def end_in_plain_text(envelope):
+            del envelope["structured_output"]
+            envelope.update(stop_reason="end_turn", num_turns=1, result_index=2, result="The gate failed.")
+
+        self.assert_claude_rejected(
+            self.changed_envelope(end_in_plain_text),
+            "Claude Code did not return a structured_output object: subtype=success, "
+            "terminal_reason=completed, stop_reason=end_turn, num_turns=1, result_index=2, "
+            "result=`The gate failed.`",
+        )
+
+    def test_missing_structured_output_names_only_the_fields_present(self):
+        self.assertEqual(self.missing_result_message(), MISSING_RESULT)
+        self.assertEqual(
+            self.missing_result_message(subtype="success", stop_reason=None, result_index=0),
+            f"{MISSING_RESULT}: subtype=success, result_index=0",
+        )
+        self.assertEqual(self.missing_result_message(result=" \n"), f"{MISSING_RESULT}: result is empty")
+
+    def test_missing_structured_output_cuts_a_long_result(self):
+        self.assertEqual(
+            self.missing_result_message(result="x" * 300), f"{MISSING_RESULT}: result=`{'x' * 300}`"
+        )
+        self.assertEqual(
+            self.missing_result_message(result="x" * 301), f"{MISSING_RESULT}: result=`{'x' * 300}…`"
+        )
+
+    def test_missing_structured_output_puts_a_multiline_result_on_one_line(self):
+        self.assertEqual(
+            self.missing_result_message(result="Failed:\n\n1. `a.test.ts`\r\n\t2. @someone <!-- b\n"),
+            f"{MISSING_RESULT}: result=`Failed: 1. 'a.test.ts' 2. @someone <!-- b`",
+        )
+
+    def test_missing_structured_output_redacts_the_result_before_cutting_it(self):
+        # The cut falls inside the credentials, before the "@" that redaction relies on.
+        result = "x" * 280 + " https://user:hunter2hunter2@example.invalid password: hunter2"
+
+        message = self.missing_result_message(result=result)
+
+        self.assertNotIn("hunter2", message)
+        self.assertNotIn("user:", message)
+        self.assertIn("password: [REDACTED]", self.missing_result_message(result="password: hunter2"))
 
     def test_invalid_codex_result_file_is_rejected(self):
         self.output_path.write_text(CODEX_RESULT[:-10], encoding="utf-8")

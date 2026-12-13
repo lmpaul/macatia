@@ -47,6 +47,9 @@ Options:
   --append-system-prompt <prompt>       Append a system prompt to the default
                                         system prompt
   --dangerously-skip-permissions        Bypass all permission checks.
+  --disallowedTools, --disallowed-tools <tools...>
+                                        Comma or space-separated list of tool
+                                        names to deny (e.g. "Bash(git *) Edit")
   --effort <level>                      Effort level for the current session
   --json-schema <schema>                JSON Schema for structured output
   --model <model>                       Model for the current session.

@@ -45,6 +45,16 @@ mode and returns it in `structured_output`. The same Macatia contract and Git
 checks apply to both. Session outputs remain in the run diagnostics with the
 engine and return code.
 
+Claude sessions run without the `ScheduleWakeup` tool
+(`--disallowedTools ScheduleWakeup`). Claude Code in print mode
+[waits for scheduled wakeups](https://code.claude.com/docs/en/headless#background-tasks-at-exit)
+before it exits, and the reply to a wakeup becomes the final output: when that
+reply is plain text, it replaces the structured result the session had already
+returned. Background commands stay available, since long test suites need them.
+`CronCreate` stays available too: with Claude Code 2.1.345, a scheduled job
+neither kept a print mode session open nor fired while the session waited for a
+background command.
+
 ## Engine failures and the backup
 
 An **engine failure** is a session that ends without a valid result, whatever
@@ -55,6 +65,13 @@ contract, or a non-zero exit without a `committed` outcome. A non-zero exit with
 a valid `committed` result is accepted. Agent outcomes (`failed`, `blocked`,
 `needs_correction`, `no_changes`), rejected Git effects, and interruptions are
 not engine failures.
+
+When Claude Code returns no structured result, the error adds what its output
+says about the end of the session, for the fields present: `subtype`,
+`terminal_reason`, `stop_reason`, `num_turns`, `result_index`, and the first 300
+characters of `result`, redacted and on one line. A `result_index` above 0 means
+the session went on after a first result, for example when a background command
+ended. The full output stays in the run diagnostics.
 
 Without `models.backup`, an engine failure stops the run safely; during the final
 review, it or an engine failure of the backup also hands the run target to human
