@@ -9,6 +9,7 @@ from typing import Any
 from .config import AgentProfile
 from .sanitize import sanitized_text
 
+
 MAX_RESULT_EXCERPT = 300
 
 
