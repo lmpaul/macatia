@@ -5,7 +5,7 @@ Macatia drives coding agents through a run target's children, one at a time, and
 ## Work structure
 
 **Run target**:
-An issue a run can start on: one that is not a sub-issue of another issue, whether it is a parent issue or a standalone issue.
+An issue a run can start on: a parent issue, nested or not, or a standalone issue. A sub-issue without sub-issues of its own is not one.
 _Avoid_: Runnable issue, eligible issue
 
 **Startable run target**:
@@ -17,19 +17,23 @@ A run target whose closure passes every check now, so `close` would close it wit
 _Avoid_: Finished issue, done issue, candidate
 
 **Parent issue**:
-A run target with sub-issues; its sub-issues are the children Macatia works through.
+An issue with sub-issues; its sub-issues are the children Macatia works through.
 _Avoid_: Epic, spec issue
 
+**Nested parent**:
+A parent issue that is itself a sub-issue of another issue. It is a run target of its own, never a child: while it is open, the issue above it cannot be run, closed or reset.
+_Avoid_: Sub-parent, intermediate issue
+
 **Standalone issue**:
-A run target without sub-issues; Macatia works on the issue itself.
+An issue with neither sub-issues nor a parent; Macatia works on the issue itself.
 _Avoid_: Single issue, leaf issue
 
 **Child**:
-The unit of work one implementation covers: a sub-issue of a parent issue, or a standalone issue itself.
+The unit of work one implementation covers: a sub-issue of a parent issue that has no sub-issues of its own, or a standalone issue itself.
 _Avoid_: Sub-issue, ticket, task
 
 **Blocker**:
-A child that another child depends on and that must be implemented first.
+An issue that a child or a run target depends on and that must be implemented first.
 _Avoid_: Prerequisite, dependency
 
 **Remaining child**:

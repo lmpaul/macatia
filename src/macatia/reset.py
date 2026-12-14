@@ -19,7 +19,7 @@ from typing import Any
 from .close import CLOSURE_MARKER, Failure, current_branch, is_open, issue_reference
 from .commands import MacatiaError, command
 from .config import RUN_BRANCH_PREFIX, MacatiaConfig, MacatiaConfigError, load_config
-from .github import GitHub
+from .github import GitHub, open_nested_parents
 from .loop_core import (
     CHILD_BASE_MARKER_PREFIX,
     DEFAULT_CONFIG_PATH,
@@ -422,14 +422,19 @@ def inspect(
     in human review, or ready for an agent and carrying a Macatia comment, as a reset left it."""
     number = int(target["number"])
     failures: list[Failure] = []
+    sub_issues = github.sub_issues(number)
     try:
-        parent = github.parent(number)
+        parent = None if sub_issues else github.parent(number)
     except MacatiaError as error:
         raise MacatiaError(f"Cannot read the parent of #{number}, nothing reset: {error}") from error
     if parent is not None:
         failures.append(Failure(
             f"#{number} is a sub-issue of #{parent['number']}",
             f"reset #{parent['number']} instead",
+        ))
+    for nested in open_nested_parents(sub_issues):
+        failures.append(Failure(
+            f"#{nested['number']} has sub-issues of its own", f"reset #{nested['number']} instead"
         ))
     if author_login(target) not in config.trusted_authors:
         trusted = ", ".join(f"@{login}" for login in sorted(config.trusted_authors))
@@ -444,7 +449,6 @@ def inspect(
     )
     if failures:
         return plan, failures
-    sub_issues = github.sub_issues(number)
     standalone = not sub_issues
     # Sub-issue listings carry no comments: each child's evidence is in its details.
     children = [target] if standalone else [github.issue(int(child["number"])) for child in sub_issues]

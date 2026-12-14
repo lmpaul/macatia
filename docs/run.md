@@ -115,16 +115,32 @@ it get a final review on the next run. A standalone issue behaves the same: in
 final review, an implemented standalone issue with no triage label other than
 `ready-for-agent` may be run again, though the picker does not offer it.
 
-A run starts on a run target: an issue that is not a sub-issue of another
-issue, as GitHub's native sub-issue relationship records it. A run target with
-sub-issues is a parent issue, and its sub-issues are the children the run works
-through. At startup, before the run branch is offered and before anything is
-written on GitHub, Macatia asks GitHub for the issue's parent: an issue that has
-one is refused, whether or not it has sub-issues of its own and whatever the
-state of its parent, and the error names the parent to run instead
+A run starts on a run target: a parent issue or a standalone issue, as GitHub's
+native sub-issue relationship records them. An issue with sub-issues is a parent
+issue, and its sub-issues are the children the run works through. A sub-issue
+without sub-issues of its own is refused, whatever the state of its parent, and
+the error names the parent to run instead
 (`issue #124 is a sub-issue of #123: run #123 instead`). Only GitHub's "No
 parent issue found" answer means the issue has no parent; any other failure of
-that lookup stops the run as an error.
+that lookup stops the run as an error. These checks and those below happen at
+startup, before the run branch is offered and before anything is written on
+GitHub.
+
+A large topic can be split on several levels: a tracking issue whose sub-issues
+are parent issues themselves, called nested parents. Run each nested parent on
+its own; it gets its own run branch and draft PR, and the run never touches the
+issue above it. The tracking issue itself is refused while it has an open nested
+parent, which a run would otherwise implement as a single child, and the error
+lists the issues to run (`issue #100 has open sub-issues with sub-issues of their
+own: run each of them instead (#110, #120)`). Its other sub-issues, if any, can
+run once its nested parents are closed.
+
+A parent issue, nested or not, waits on its own blockers: each must be closed, or
+implemented with its work on the run's branch, or the run is refused
+(`parent issue #120 waits on #110, neither closed nor implemented on this
+branch`). To order nested parents, mark one as blocked by another on GitHub, then
+merge and close the first before running the second. A blocker that is one of the
+parent's own children does not hold it back.
 
 A run target without sub-issues is a standalone issue: the run's only child is
 the issue itself, and it goes through the same loop as any child (child cycle,

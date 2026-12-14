@@ -509,7 +509,13 @@ class FakeGitHub:
         ]
 
     def sub_issues(self, parent):
-        return [self.issue(number) for number in self.children.get(parent, [])]
+        return [
+            {
+                **self.issue(number),
+                "sub_issues_summary": {"total": len(self.children.get(number, []))},
+            }
+            for number in self.children.get(parent, [])
+        ]
 
     def parent(self, number):
         if number in self.parent_error:

@@ -74,6 +74,8 @@ class LiveGitHubTests(unittest.TestCase):
         self.assertTrue(children, f"parent issue #{PARENT} has no children in {self.repository}")
         for child in children:
             self.assert_issue_summary(child)
+            # A run tells a nested parent from a child by this count.
+            self.assertIsInstance(child["sub_issues_summary"]["total"], int)
 
     def test_blockers_list_each_blocking_issue_with_its_number_state_and_labels(self):
         blockers = [

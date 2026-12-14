@@ -622,6 +622,24 @@ class ResetTests(unittest.TestCase):
         self.add_child(70)
         self.assert_refused(70, f"#70 is a sub-issue of #{PARENT}", f"reset #{PARENT} instead")
 
+    def test_a_nested_parent_resets_with_its_children_and_leaves_its_parent_alone(self):
+        self.add_parent()
+        self.github.add_issue(70, parent=PARENT, labels=("human-review",))
+        self.github.add_issue(75, parent=70, labels=("human-review",))
+        before = self.github.issue(PARENT)
+
+        self.assertEqual(self.reset("70", "--yes"), 0, self.stderr)
+
+        for number in (70, 75):
+            self.assertEqual(self.github.labels(number), {"ready-for-agent"})
+        self.assertEqual(self.github.issue(PARENT), before)
+
+    def test_a_parent_with_an_open_nested_parent_is_refused_naming_it(self):
+        self.add_parent()
+        self.github.add_issue(70, parent=PARENT, labels=("human-review",))
+        self.github.add_issue(75, parent=70, labels=("implemented",))
+        self.assert_refused(PARENT, "#70 has sub-issues of its own", "reset #70 instead")
+
     def test_a_closed_run_target_is_refused(self):
         self.add_parent(state="closed")
         self.add_child(70)
@@ -731,10 +749,10 @@ class ResetTests(unittest.TestCase):
     def test_ctrl_c_while_inspecting_writes_nothing_and_says_so(self):
         self.add_parent()
         self.add_child(70)
-        self.github.parent_error = {PARENT: KeyboardInterrupt()}
+        self.github.parent_error = {70: KeyboardInterrupt()}
         before = self.snapshot()
 
-        self.assertEqual(self.reset(str(PARENT), "--yes"), 130)
+        self.assertEqual(self.reset("70", "--yes"), 130)
 
         self.assertIn("Nothing reset", self.stderr)
         self.assertEqual(self.snapshot(), before)

@@ -23,11 +23,14 @@ names, trusted authors) and needs nothing else from the checkout: no branch,
 clean worktree or Git remote. Before writing anything it checks that:
 
 - the issue is open (a closed issue prints `already closed` and exits 0);
-- the issue is a run target: an issue with a parent fails a check naming it
-  (`#124 is a sub-issue of #123`, `close #123 instead`), whatever the parent's
-  state and whether or not the issue has sub-issues of its own. As for a run,
-  only GitHub's "No parent issue found" answer means no parent; any other
-  failure of that lookup refuses and closes nothing;
+- the issue is a run target: a sub-issue without sub-issues of its own fails a
+  check naming its parent (`#124 is a sub-issue of #123`, `close #123 instead`),
+  whatever the parent's state. As for a run, only GitHub's "No parent issue
+  found" answer means no parent; any other failure of that lookup refuses and
+  closes nothing;
+- no open child has sub-issues of its own: close such a nested parent first
+  (`#110 has sub-issues of its own`, `close #110 first`). Closing a nested
+  parent leaves the issue above it open;
 - a parent issue carries `human-review` and is authored by a trusted author;
 - each open child is authored by a trusted author and has `implemented` as its
   only lifecycle label. Closed children are ignored, whatever their labels;

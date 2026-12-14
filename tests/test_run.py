@@ -2287,7 +2287,8 @@ OUTER_PARENT = 190
 
 
 class SubIssueRunTargetTests(BaseBranchTestCase):
-    """A run started on a sub-issue is refused before its run branch is offered."""
+    """A run starts on a sub-issue only when it has sub-issues of its own; any other is
+    refused before its run branch is offered."""
 
     def make_sub_issue(self, *, parent_state="open", parent_labels=("work-started",)):
         self.github.add_issue(OUTER_PARENT, state=parent_state, labels=parent_labels)
@@ -2300,27 +2301,24 @@ class SubIssueRunTargetTests(BaseBranchTestCase):
         self.assertEqual(confirm.questions, [])
         self.assertEqual(self.github.comments(OUTER_PARENT), [])
         self.assertEqual(self.github.labels(OUTER_PARENT), set(parent_labels))
-        self.assertEqual(self.github.labels(PARENT), {"ready-for-agent"})
 
-    def test_sub_issue_with_sub_issues_is_refused_naming_its_parent(self):
+    def test_sub_issue_with_sub_issues_runs_as_a_parent_and_leaves_its_parent_alone(self):
         self.make_sub_issue()
         confirm = ScriptedConfirm(CREATE)
 
-        result = self.start(loop_core.STANDARD_RUN, confirm=confirm)
+        result = self.start(loop_core.STANDARD_RUN, ScriptedResult("committed"), confirm=confirm)
 
-        self.assert_refused_naming_the_parent(result, confirm)
+        self.assert_completed(result, sessions=1)
+        self.assertEqual(confirm.questions, [f"Create {RUN_BRANCH} from an up-to-date main?"])
+        self.assertEqual(self.github.labels(CHILD), {"implemented"})
+        self.assertIn("human-review", self.github.labels(PARENT))
+        self.assertEqual(self.github.comments(OUTER_PARENT), [])
+        self.assertEqual(self.github.labels(OUTER_PARENT), {"work-started"})
 
-    def test_sub_issue_without_sub_issues_is_refused_naming_its_parent(self):
+    def test_sub_issue_without_sub_issues_is_refused_whatever_the_state_of_its_parent(self):
         self.github.children[PARENT] = []
-        self.make_sub_issue()
-        confirm = ScriptedConfirm(CREATE)
-
-        result = self.start(loop_core.STANDARD_RUN, confirm=confirm)
-
-        self.assert_refused_naming_the_parent(result, confirm)
-
-    def test_sub_issue_is_refused_whatever_the_state_of_its_parent(self):
         for parent_state, parent_labels in (
+            ("open", ("work-started",)),
             ("closed", ()),
             ("open", ("human-review",)),
             ("open", ("needs-info",)),
@@ -2332,20 +2330,20 @@ class SubIssueRunTargetTests(BaseBranchTestCase):
                 result = self.start(loop_core.STANDARD_RUN, confirm=confirm)
 
                 self.assert_refused_naming_the_parent(result, confirm, parent_labels)
+                self.assertEqual(self.github.labels(PARENT), {"ready-for-agent"})
 
     def test_sub_issue_held_back_by_triage_is_refused_naming_its_parent(self):
+        self.github.children[PARENT] = []
         self.github.edit_issue_labels(PARENT, "needs-info", ["ready-for-agent"])
         self.make_sub_issue()
         confirm = ScriptedConfirm(CREATE)
 
         result = self.start(loop_core.STANDARD_RUN, confirm=confirm)
 
-        self.assert_nothing_changed(
-            result, f"issue #{PARENT} is a sub-issue of #{OUTER_PARENT}: run #{OUTER_PARENT} instead"
-        )
-        self.assertEqual(confirm.questions, [])
+        self.assert_refused_naming_the_parent(result, confirm)
 
     def test_failed_parent_lookup_stops_the_run_as_an_error(self):
+        self.github.children[PARENT] = []
         self.github.parent_error[PARENT] = MacatiaError(
             f"command failed (gh api repos/lmpaul/buyr/issues/{PARENT}/parent): "
             "gh: Server Error (HTTP 502)"
@@ -2357,6 +2355,61 @@ class SubIssueRunTargetTests(BaseBranchTestCase):
         self.assert_nothing_changed(result, "gh: Server Error (HTTP 502)")
         self.assertEqual(confirm.questions, [])
         self.assertEqual(self.github.labels(PARENT), {"ready-for-agent"})
+
+    def test_a_parent_with_open_nested_parents_is_refused_naming_them(self):
+        self.github.add_issue(220, parent=PARENT)
+        self.github.add_issue(221, parent=220)
+        self.github.add_issue(222, parent=PARENT, labels=("human-review",))
+        self.github.add_issue(223, parent=222, state="closed")
+        confirm = ScriptedConfirm(CREATE)
+
+        result = self.start(loop_core.STANDARD_RUN, confirm=confirm)
+
+        self.assert_nothing_changed(
+            result,
+            f"issue #{PARENT} has open sub-issues with sub-issues of their own: "
+            "run each of them instead (#220, #222)",
+        )
+        self.assertEqual(confirm.questions, [])
+        self.assertEqual(self.github.labels(220), {"ready-for-agent"})
+
+    def test_a_closed_nested_parent_does_not_hold_back_the_other_children(self):
+        self.github.add_issue(220, parent=PARENT, state="closed")
+        self.github.add_issue(221, parent=220, state="closed")
+
+        result = self.start(
+            loop_core.STANDARD_RUN, ScriptedResult("committed"), confirm=ScriptedConfirm(CREATE)
+        )
+
+        self.assert_completed(result, sessions=1)
+        self.assertEqual(self.github.labels(CHILD), {"implemented"})
+
+
+class ParentBlockerTests(BaseBranchTestCase):
+    """A parent issue waits on its own blockers, as a standalone issue does."""
+
+    def test_an_unsatisfied_blocker_refuses_the_run_before_any_question(self):
+        self.github.add_issue(220, labels=("human-review",))
+        self.github.blocked_by[PARENT] = [220]
+        confirm = ScriptedConfirm(CREATE)
+
+        result = self.start(loop_core.STANDARD_RUN, confirm=confirm)
+
+        self.assert_nothing_changed(
+            result,
+            f"parent issue #{PARENT} waits on #220, neither closed nor implemented on this branch",
+        )
+        self.assertEqual(confirm.questions, [])
+
+    def test_a_closed_blocker_or_a_child_of_the_parent_does_not_hold_it_back(self):
+        self.github.add_issue(220, state="closed")
+        self.github.blocked_by[PARENT] = [220, CHILD]
+
+        result = self.start(
+            loop_core.STANDARD_RUN, ScriptedResult("committed"), confirm=ScriptedConfirm(CREATE)
+        )
+
+        self.assert_completed(result, sessions=1)
 
 
 class ParentTriageTests(StartupRejectionTestCase):
@@ -6997,6 +7050,12 @@ class RunTargetPickerTests(RunLevelTestCase):
         github.add_issue(217, blocked_by=[202])
         github.add_issue(200)
         github.issues[200]["title"] = "Add a cart"
+        # A tracking issue is not offered; its nested parents are, unless blocked.
+        github.add_issue(230)
+        github.add_issue(231, parent=230)
+        github.add_issue(232, parent=231)
+        github.add_issue(233, parent=230, blocked_by=[231])
+        github.add_issue(234, parent=233)
         choose = ScriptedChoice(KeyboardInterrupt())
 
         self.start_without_run_target(choose)
@@ -7009,6 +7068,7 @@ class RunTargetPickerTests(RunLevelTestCase):
             "#214  Issue 214  (standalone)",
             "#215  Issue 215  (standalone)",
             "#217  Issue 217  (standalone)",
+            "#231  Issue 231  (parent · 1 ready children)",
         ]])
         self.assertEqual(choose.preselected, [None])
 
@@ -7128,7 +7188,7 @@ class RunTargetPickerTests(RunLevelTestCase):
                 self.github, "open_issues_error", MacatiaError("command failed (gh api): HTTP 502")
             ), "command failed (gh api): HTTP 502"),
             ("parent lookup", lambda: self.github.parent_error.update(
-                {PARENT: MacatiaError("command failed (gh api parent): HTTP 500")}
+                {CHILD: MacatiaError("command failed (gh api parent): HTTP 500")}
             ), "command failed (gh api parent): HTTP 500"),
         ):
             with self.subTest(name):

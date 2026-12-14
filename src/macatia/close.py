@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 
 from .commands import MacatiaError, command
 from .config import RUN_BRANCH_PREFIX, MacatiaConfig, MacatiaConfigError, load_config
-from .github import GitHub
+from .github import GitHub, open_nested_parents
 from .loop_core import (
     DEFAULT_CONFIG_PATH,
     STANDARD_RUN,
@@ -75,6 +75,7 @@ class ClosableRunTarget:
 class Inspection(NamedTuple):
     """What closing an open issue would do, and every reason it cannot."""
 
+    # The parent of a sub-issue without sub-issues of its own, which is no run target.
     parent: dict[str, Any] | None
     children: list[dict[str, Any]]
     # The open children's details, comments included.
@@ -133,6 +134,7 @@ def failed_checks(
     children: list[dict[str, Any]],
     *,
     standalone: bool,
+    nested_parents: set[int],
 ) -> tuple[list[Failure], list[dict[str, Any]], dict[int, int]]:
     """Every reason the closure cannot proceed, the open children whose merge is not
     verified: without trusted implementation evidence, and the number of the merged
@@ -142,6 +144,7 @@ def failed_checks(
     `children` are the open children's details, comments included; a standalone
     `target` is its own only child, checked as one, and needs no human review,
     but without evidence it fails: no other child's evidence vouches for the run.
+    `nested_parents` numbers the children with sub-issues of their own, to close first.
     """
     human_review = config.labels["human_review"]
     implemented = config.labels["implemented"]
@@ -159,7 +162,11 @@ def failed_checks(
             ))
     for child in children:
         lifecycle = labels(child) & config.lifecycle_labels
-        if lifecycle != {implemented}:
+        if int(child["number"]) in nested_parents:
+            failures.append(Failure(
+                f"#{child['number']} has sub-issues of its own", f"close #{child['number']} first"
+            ))
+        elif lifecycle != {implemented}:
             shown = ", ".join(sorted(lifecycle)) or "none"
             failures.append(Failure(
                 f"#{child['number']} is not implemented",
@@ -262,14 +269,15 @@ def inspect(github: Any, config: MacatiaConfig, target: dict[str, Any]) -> Inspe
     """Check the open issue `target` for its closure.
 
     An issue without a parent or sub-issues is a standalone issue, checked as a child.
-    An issue with a parent fails a check naming it: the parent is the run target.
+    A sub-issue without sub-issues of its own fails a check naming its parent: the parent
+    is the run target.
     """
     number = int(target["number"])
+    children = github.sub_issues(number)
     try:
-        parent = github.parent(number)
+        parent = None if children else github.parent(number)
     except MacatiaError as error:
         raise MacatiaError(f"Cannot read the parent of #{number}, nothing closed: {error}") from error
-    children = github.sub_issues(number)
     standalone = target if parent is None and not children else None
     # Sub-issue listings carry no comments: each open child's evidence is in its details.
     open_children = [github.issue(int(child["number"])) for child in children if is_open(child)]
@@ -279,6 +287,7 @@ def inspect(github: Any, config: MacatiaConfig, target: dict[str, Any]) -> Inspe
         target,
         open_children if standalone is None else [target],
         standalone=standalone is not None,
+        nested_parents={int(child["number"]) for child in open_nested_parents(children)},
     )
     if parent is not None:
         failures.insert(0, Failure(

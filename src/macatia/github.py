@@ -91,6 +91,16 @@ def parent_from_lookup(completed: subprocess.CompletedProcess[str]) -> dict[str,
     raise MacatiaError(f"command failed ({' '.join(completed.args)}): {detail}")
 
 
+def open_nested_parents(sub_issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The open issues of a sub-issue listing that have sub-issues of their own: each is a
+    run target itself, never a child of the issue listed."""
+    return [
+        issue for issue in sub_issues
+        if str(issue.get("state", "")).upper() == "OPEN"
+        and (issue.get("sub_issues_summary") or {}).get("total")
+    ]
+
+
 # The CI diagnostic records these commands as evidence, so the in-memory GitHub
 # of the run tests reports the same ones.
 

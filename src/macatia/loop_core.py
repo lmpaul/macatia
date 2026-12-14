@@ -55,7 +55,7 @@ from .config import (
     MacatiaConfigError,
     load_config,
 )
-from .github import GitHub, MergedPullRequest
+from .github import GitHub, MergedPullRequest, open_nested_parents
 from .keep_awake import keep_awake
 from .persistent_terminal import (
     Continuation,
@@ -2636,8 +2636,8 @@ def require_trusted_issue(state: RunState, issue: dict[str, Any]) -> None:
 
 
 def run_target_refusal(state: RunState, issue_number: int) -> str | None:
-    """Why the issue is not a run target: it is a sub-issue of another issue, whatever that
-    issue's state. A failed lookup raises."""
+    """Why an issue without sub-issues is not a run target: it is a sub-issue of another
+    issue, whatever that issue's state. A failed lookup raises."""
     parent = state.github.parent(issue_number)
     if parent is None:
         return None
@@ -2682,16 +2682,24 @@ def standalone_refusal(
             else f"not labelled {ready_label}"
         )
         return f"standalone issue #{number} is not ready for an agent: {reason}"
-    # A failed lookup stops the run with its own reason, not as an unsatisfied blocker.
+    if waiting := blockers_refusal(state, number):
+        return f"standalone issue #{number} {waiting}"
+    return None
+
+
+def blockers_refusal(
+    state: RunState, run_target: int, children: Iterable[dict[str, Any]] = ()
+) -> str | None:
+    """The unsatisfied blockers a run target waits on, its own children left out: the run
+    implements those. A failed lookup raises with its own reason, not as an unsatisfied
+    blocker."""
+    own = {int(child["number"]) for child in children}
     if unsatisfied := [
         f"#{blocker['number']}"
-        for blocker in state.github.blockers(number)
-        if not blocker_is_satisfied(state, blocker)
+        for blocker in state.github.blockers(run_target)
+        if int(blocker["number"]) not in own and not blocker_is_satisfied(state, blocker)
     ]:
-        return (
-            f"standalone issue #{number} waits on {', '.join(unsatisfied)}, neither closed "
-            "nor implemented on this branch"
-        )
+        return f"waits on {', '.join(unsatisfied)}, neither closed nor implemented on this branch"
     return None
 
 
@@ -2702,9 +2710,12 @@ def require_startable_standalone(state: RunState, issue: dict[str, Any]) -> None
         raise MacatiaError(refusal)
 
 
-def parent_refusal(state: RunState, parent: dict[str, Any]) -> str | None:
-    """Why a run would not start on the parent: it must be trusted and carry no triage label
-    other than ready-for-agent."""
+def parent_refusal(
+    state: RunState, parent: dict[str, Any], children: list[dict[str, Any]]
+) -> str | None:
+    """Why a run would not start on the parent: it must be trusted, carry no triage label
+    other than ready-for-agent, have no open sub-issue that is a parent issue itself, and
+    wait on no unsatisfied blocker. A failed lookup raises."""
     if refusal := trusted_issue_refusal(state, parent):
         return refusal
     blocking = labels(parent) & (
@@ -2714,11 +2725,21 @@ def parent_refusal(state: RunState, parent: dict[str, Any]) -> str | None:
         return f"parent issue #{parent['number']} is held back by triage: " + ", ".join(
             sorted(blocking)
         )
+    if nested := open_nested_parents(children):
+        numbers = ", ".join(f"#{issue['number']}" for issue in nested)
+        return (
+            f"issue #{parent['number']} has open sub-issues with sub-issues of their own: "
+            f"run each of them instead ({numbers})"
+        )
+    if waiting := blockers_refusal(state, int(parent["number"]), children):
+        return f"parent issue #{parent['number']} {waiting}"
     return None
 
 
-def require_startable_parent(state: RunState, parent: dict[str, Any]) -> None:
-    if refusal := parent_refusal(state, parent):
+def require_startable_parent(
+    state: RunState, parent: dict[str, Any], children: list[dict[str, Any]]
+) -> None:
+    if refusal := parent_refusal(state, parent, children):
         raise MacatiaError(refusal)
 
 
@@ -4708,17 +4729,16 @@ def startable_run_targets(state: RunState) -> list[StartableRunTarget]:
         if (
             str(issue.get("state", "")).upper() != "OPEN"
             or trusted_issue_refusal(state, issue)
-            or run_target_refusal(state, number)
         ):
             continue
         title = str(issue.get("title", ""))
         if children := state.github.sub_issues(number):
             ready = sum(child_is_ready(state, child) for child in children)
-            if parent_refusal(state, issue) is None and (
+            if (
                 ready or any(child_is_agent_working(state, child) for child in children)
-            ):
+            ) and parent_refusal(state, issue, children) is None:
                 targets.append(StartableRunTarget(number, title, ready))
-        elif standalone_refusal(state, issue) is None:
+        elif run_target_refusal(state, number) is None and standalone_refusal(state, issue) is None:
             targets.append(StartableRunTarget(number, title, None))
     return targets
 
@@ -4768,11 +4788,11 @@ def run_children(
     # The blocker checks of a standalone issue may retry their pull request lookups.
     state.summary = RunSummary(infrastructure=infrastructure)
     with spinner(f"Reading #{parent_issue}…"):
-        require_run_target(state, parent_issue)
         issue = issue_details(state, parent_issue)
-        if state.github.sub_issues(parent_issue):
-            require_startable_parent(state, issue)
+        if children := state.github.sub_issues(parent_issue):
+            require_startable_parent(state, issue, children)
         else:
+            require_run_target(state, parent_issue)
             state.standalone = True
             require_startable_standalone(state, issue)
     if state.offer_run_worktree:

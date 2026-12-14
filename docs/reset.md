@@ -21,7 +21,10 @@ macatia reset --purge 123
 refuses, printing every reason:
 
 - an issue that does not exist, is authored by an untrusted author, or is closed;
-- a sub-issue (`#124 is a sub-issue of #123`, `reset #123 instead`);
+- a sub-issue without sub-issues of its own (`#124 is a sub-issue of #123`,
+  `reset #123 instead`);
+- an issue with an open sub-issue that has sub-issues of its own
+  (`#110 has sub-issues of its own`, `reset #110 instead`);
 - a run target with a merged child, open or closed: its latest trusted
   implementation evidence has a verified head on the base branch or in a pull
   request merged into it, as for a closure. Nothing forces it;

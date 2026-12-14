@@ -359,16 +359,43 @@ class CloseTests(unittest.TestCase):
         self.assertIn(f"#70 is a sub-issue of #{PARENT}", self.stderr)
         self.assertEqual(self.state(70), ("OPEN", None))
 
-    def test_a_sub_issue_with_its_own_sub_issues_is_refused_naming_its_parent(self):
+    def add_nested_parent(self):
+        """Child #70 of the parent, itself the parent of #75, whose work is merged."""
         self.add_parent()
-        self.add_child(70)
+        self.github.add_issue(70, parent=PARENT, labels=("human-review",))
         self.github.add_issue(75, parent=70, labels=("implemented",), comments=[self.evidence(75)])
 
-        self.assertEqual(self.close("70", "--yes", confirm=ScriptedConfirmer()), 1)
+    def test_a_nested_parent_closes_with_its_children_and_leaves_its_parent_open(self):
+        self.add_nested_parent()
 
-        self.assertIn(f"#70 is a sub-issue of #{PARENT}", self.stderr)
+        self.assertEqual(self.close("70", "--yes"), 0, self.stderr)
+
+        for number in (70, 75):
+            self.assertEqual(self.state(number), ("CLOSED", "COMPLETED"))
+        self.assertEqual(self.state(PARENT), ("OPEN", None))
+        self.assertEqual(self.github.comments(PARENT), [])
+
+    def test_a_parent_with_an_open_nested_parent_is_refused_until_that_one_is_closed(self):
+        self.add_nested_parent()
+
+        self.assertEqual(self.close(str(PARENT), "--yes"), 1)
+
+        self.assertIn("#70 has sub-issues of its own", self.stderr)
+        self.assertIn("close #70 first", self.stderr)
         for number in (70, 75, PARENT):
             self.assertEqual(self.state(number), ("OPEN", None))
+
+        self.assertEqual(self.close("70", "--yes"), 0, self.stderr)
+        self.assertEqual(self.close(str(PARENT), "--yes"), 0, self.stderr)
+        self.assertEqual(self.state(PARENT), ("CLOSED", "COMPLETED"))
+
+    def test_without_issue_the_picker_offers_a_nested_parent_but_not_its_parent(self):
+        self.add_nested_parent()
+        picker = ScriptedPicker(KeyboardInterrupt())
+
+        self.close(choose=picker)
+
+        self.assertEqual(picker.offered, [["#70  Issue 70  (parent · 1 open children)"]])
 
     def test_a_github_error_on_the_parent_lookup_writes_nothing(self):
         self.add_standalone(80)
