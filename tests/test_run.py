@@ -1330,13 +1330,14 @@ class RunUsageCommandLineTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(cli.main(["--help"]), 0)
         self.assertIn(
-            "run [--review | --no-review] [--caffeinate | --no-caffeinate] [--tmux | --no-tmux] [--worktree] "
+            "run [--review | --no-review] [--caffeinate | --no-caffeinate] [--tmux | --no-tmux] [--worktree | --no-worktree] "
             "[--config PATH] [ISSUE]\n",
             stdout.getvalue(),
         )
         self.assertIn("--tmux asks", stdout.getvalue())
         self.assertIn("--no-tmux runs in this terminal", stdout.getvalue())
         self.assertIn("--worktree offers", stdout.getvalue())
+        self.assertIn("--no-worktree runs in your checkout", stdout.getvalue())
         self.assertIn("<repository>.worktrees/issue-<run target>", stdout.getvalue())
         self.assertIn("macatia-<repository name>-<run target>", stdout.getvalue())
         self.assertNotIn("budget", stdout.getvalue().lower())
@@ -8143,6 +8144,179 @@ class RunWorktreeWithPersistentTerminalTests(RunWorktreeTestCase):
             [Restart(None, f"macatia run --no-tmux --worktree {PARENT}",
                      self.run_worktree, sleep_lock_held=False)],
         )
+
+
+WORKTREE_BY_DEFAULT_NOTICE = (
+    "ℹ️ worktree_by_default is on in macatia.toml: this run works in a run worktree. "
+    "Use --no-worktree to run in this checkout."
+)
+
+
+class RunWorktreeByDefaultTests(RunWorktreeTestCase):
+    """`worktree_by_default` makes a run without `--worktree` or `--no-worktree` a
+    `--worktree` run."""
+
+    def set_worktree_by_default(self, value="true", extra=""):
+        self.repository.edit_configuration(
+            'trusted_authors = ["lmpaul"]\n',
+            f'trusted_authors = ["lmpaul"]\nworktree_by_default = {value}\n{extra}',
+        )
+        git(self.repository.path, "push", "-q", "origin", "main")
+        self.base_head = self.repository.head()
+
+    def assert_restarted_in_run_worktree(self, result, command, name=None):
+        self.assertEqual(result.exit_code, 0, result.stderr)
+        self.assertEqual(
+            result.persistent_terminal.restarts,
+            [Restart(name, command, self.run_worktree, sleep_lock_held=False)],
+        )
+        self.assertEqual(git(self.run_worktree, "branch", "--show-current"), RUN_BRANCH)
+        self.assertEqual(self.sessions.requests, [])
+
+    def test_setting_offers_the_run_worktree_without_the_flag_and_says_so(self):
+        self.set_worktree_by_default()
+        self.persons_checkout()
+        confirm = ScriptedConfirm(CREATE)
+
+        result = self.start_with(PARENT, confirm=confirm)
+
+        self.assert_restarted_in_run_worktree(result, f"macatia run --worktree {PARENT}")
+        self.assertEqual(
+            confirm.questions, [f"Create a run worktree for {RUN_BRANCH} at {self.run_worktree}?"]
+        )
+        self.assertEqual(result.stdout.count(WORKTREE_BY_DEFAULT_NOTICE), 1)
+        self.assert_checkout_untouched()
+
+    def test_the_restarted_command_runs_in_place_without_the_notice(self):
+        self.set_worktree_by_default()
+        self.persons_checkout()
+        [restart] = self.start_with(PARENT, confirm=ScriptedConfirm(CREATE)).persistent_terminal.restarts
+        confirm = ScriptedConfirm(CREATE)
+
+        result = self.start_inside(
+            restart.directory, *shlex.split(restart.command)[2:], confirm=confirm,
+            results=[ScriptedResult("committed")],
+        )
+
+        self.assert_completed(result, sessions=1)
+        self.assertEqual(confirm.questions, [])
+        self.assertEqual(result.persistent_terminal.restarts, [])
+        self.assertNotIn("worktree_by_default", result.stdout + result.stderr)
+        self.assert_checkout_untouched()
+
+    def test_setting_reads_an_absolute_configuration_in_the_run_worktree(self):
+        self.set_worktree_by_default()
+
+        result = self.start_with(
+            "--config", self.repository.path.resolve() / "macatia.toml", PARENT, confirm=ScriptedConfirm(CREATE)
+        )
+
+        self.assert_restarted_in_run_worktree(result, f"macatia run --worktree {PARENT}")
+
+    def test_setting_with_the_flag_says_nothing(self):
+        self.set_worktree_by_default()
+
+        result = self.start_with("--worktree", PARENT, confirm=ScriptedConfirm(CREATE))
+
+        self.assert_restarted_in_run_worktree(result, f"macatia run --worktree {PARENT}")
+        self.assertNotIn("worktree_by_default", result.stdout + result.stderr)
+
+    def test_setting_with_a_picked_run_target_restarts_on_it(self):
+        self.set_worktree_by_default()
+
+        result = self.start_with(choose=ScriptedChoice(PARENT), confirm=ScriptedConfirm(CREATE))
+
+        self.assert_restarted_in_run_worktree(result, f"macatia run --worktree {PARENT}")
+
+    def test_setting_combines_with_tmux_by_default(self):
+        for answer, name, command in (
+            (Continuation.RESTART, PERSISTENT_TERMINAL, f"macatia run --worktree {PARENT}"),
+            (Continuation.CONTINUE_HERE, None, f"macatia run --no-tmux --worktree {PARENT}"),
+        ):
+            with self.subTest(answer=answer):
+                self.setUp()
+                self.set_worktree_by_default(extra="tmux_by_default = true\n")
+
+                result = self.start_with(
+                    PARENT, confirm=ScriptedConfirm(CREATE), continuation=ScriptedContinuation(answer)
+                )
+
+                self.assert_restarted_in_run_worktree(result, command, name)
+
+    def test_without_the_setting_or_with_no_worktree_the_run_stays_in_the_checkout(self):
+        for value, arguments in (
+            (None, (PARENT,)),
+            ("false", (PARENT,)),
+            (None, ("--no-worktree", PARENT)),
+            ("false", ("--no-worktree", PARENT)),
+            ("true", ("--no-worktree", PARENT)),
+            ("true", (PARENT, "--no-worktree")),
+        ):
+            with self.subTest(value=value, arguments=arguments):
+                self.setUp()
+                if value is not None:
+                    self.set_worktree_by_default(value)
+
+                result = self.start_with(
+                    *arguments, confirm=ScriptedConfirm(CREATE), results=[ScriptedResult("committed")]
+                )
+
+                self.assert_completed(result, sessions=1)
+                self.assertEqual(result.persistent_terminal.restarts, [])
+                self.assertFalse(self.run_worktree.exists())
+                self.assertEqual(self.current_branch(), RUN_BRANCH)
+                self.assertNotIn("worktree_by_default", result.stdout + result.stderr)
+
+    def test_rerun_command_keeps_the_no_worktree_flag(self):
+        self.set_worktree_by_default()
+
+        result = self.start_with(
+            "--no-worktree", PARENT, confirm=ScriptedConfirm(CREATE),
+            results=[ScriptedResult("blocked", "Stuck.")],
+        )
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn(f"run `macatia run --no-worktree {PARENT}` again.", result.stderr)
+
+    def test_worktree_and_no_worktree_together_are_a_usage_error(self):
+        for arguments in (("--worktree", "--no-worktree", PARENT), ("--no-worktree", PARENT, "--worktree")):
+            with self.subTest(arguments=arguments):
+                result = self.start_with(*arguments, confirm=ScriptedConfirm(CREATE))
+
+                self.assertEqual(result.exit_code, 2)
+                self.assertIn("argument --no-worktree: not allowed with argument --worktree", result.stderr)
+
+    def test_setting_that_is_not_a_toml_boolean_stops_the_run(self):
+        for value in ('"true"', "1", "[]"):
+            for flags in ((), ("--no-worktree",)):
+                with self.subTest(value=value, flags=flags):
+                    self.setUp()
+                    self.set_worktree_by_default(value)
+
+                    result = self.start_with(*flags, PARENT, confirm=ScriptedConfirm(CREATE))
+
+                    self.assert_nothing_created(result, "configuration.worktree_by_default must be a boolean")
+
+    def test_without_a_terminal_the_run_stops_and_names_the_flag_that_leaves_it_out(self):
+        self.set_worktree_by_default()
+
+        result = self.start_with(PARENT)
+
+        self.assert_nothing_created(
+            result,
+            f"in a terminal to create it at {self.run_worktree}, or run with --no-worktree",
+        )
+
+    def test_errors_suggest_no_worktree_even_with_the_flag(self):
+        self.set_worktree_by_default()
+        git(self.repository.path, "switch", "-q", "--create", RUN_BRANCH)
+        for flags in ((), ("--worktree",)):
+            with self.subTest(flags=flags):
+                result = self.start_with(*flags, PARENT, confirm=ScriptedConfirm(CREATE))
+
+                self.assertEqual(result.exit_code, 1)
+                self.assertIn("switch it to another branch there, or run with --no-worktree", result.stderr)
+                self.assertFalse(self.run_worktree.exists())
 
 
 class ExistingRunWorktreeTests(RunWorktreeTestCase):

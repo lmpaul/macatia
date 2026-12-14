@@ -222,6 +222,10 @@ TMUX_BY_DEFAULT_NOTICE = (
     "ℹ️ tmux_by_default is on in macatia.toml: this run offers a persistent terminal. "
     "Use --no-tmux to run in this terminal."
 )
+WORKTREE_BY_DEFAULT_NOTICE = (
+    "ℹ️ worktree_by_default is on in macatia.toml: this run works in a run worktree. "
+    "Use --no-worktree to run in this checkout."
+)
 
 
 def agent_result_guidance(state: RunState) -> str:
@@ -568,8 +572,8 @@ class RunState:
     rerun_command: str | None = None
     # Whether `--tmux` asked to offer a persistent terminal once the run target is accepted.
     offer_persistent_terminal: bool = False
-    # Whether `--worktree` asked to run in the run worktree of the run target, and the
-    # selected configuration file it reads there.
+    # Whether `--worktree` or `worktree_by_default` asked to run in the run worktree of the
+    # run target, and the selected configuration file it reads there.
     offer_run_worktree: bool = False
     config_path: pathlib.Path | None = None
     # Whether the run target is a standalone issue, the run's only child; set by the
@@ -1457,13 +1461,14 @@ def parse_arguments(
     """Read the run's arguments; `--review` and `--no-review`, accepted in any position, are
     `review` and `no_review`, and together a usage error. So are `--caffeinate` and
     `--no-caffeinate`, as `caffeinate` and `no_caffeinate`, and `--tmux` and `--no-tmux`, as
-    `tmux` and `no_tmux`. `--worktree`, in any position too, is `worktree`. Without the run
-    target `ISSUE`, `parent_issue` is None, a usage error when `issue_required`."""
+    `tmux` and `no_tmux`, and `--worktree` and `--no-worktree`, as `worktree` and
+    `no_worktree`. Without the run target `ISSUE`, `parent_issue` is None, a usage error when
+    `issue_required`."""
     flags = [flag for flag in ("--review", "--no-review") if flag in argv]
     sleep_lock_flags = [flag for flag in ("--caffeinate", "--no-caffeinate") if flag in argv]
     tmux_flags = [flag for flag in ("--tmux", "--no-tmux") if flag in argv]
-    worktree = "--worktree" in argv
-    read = {*flags, *sleep_lock_flags, *tmux_flags, "--worktree"}
+    worktree_flags = [flag for flag in ("--worktree", "--no-worktree") if flag in argv]
+    read = {*flags, *sleep_lock_flags, *tmux_flags, *worktree_flags}
     argv = [argument for argument in argv if argument not in read]
     parser = argparse.ArgumentParser(
         prog=None if prog is None else " ".join([prog, *flags]),
@@ -1483,6 +1488,8 @@ def parse_arguments(
         parser.error("argument --no-caffeinate: not allowed with argument --caffeinate")
     if len(tmux_flags) == 2:
         parser.error("argument --no-tmux: not allowed with argument --tmux")
+    if len(worktree_flags) == 2:
+        parser.error("argument --no-worktree: not allowed with argument --worktree")
     arguments = parser.parse_args(
         argv,
         argparse.Namespace(
@@ -1492,7 +1499,8 @@ def parse_arguments(
             no_caffeinate="--no-caffeinate" in sleep_lock_flags,
             tmux="--tmux" in tmux_flags,
             no_tmux="--no-tmux" in tmux_flags,
-            worktree=worktree,
+            worktree="--worktree" in worktree_flags,
+            no_worktree="--no-worktree" in worktree_flags,
         ),
     )
     if arguments.parent_issue is None and issue_required:
@@ -1562,7 +1570,7 @@ def preflight(state: RunState) -> str:
     if branch_result.returncode != 0:
         raise MacatiaError("detached HEAD is not allowed")
     branch = branch_result.stdout.strip()
-    # A `--worktree` run leaves the person's checkout alone; the restarted run checks its own.
+    # A run in a run worktree leaves the person's checkout alone; the restarted run checks its own.
     if not state.offer_run_worktree:
         require_clean_worktree(state, "at startup")
 
@@ -1735,6 +1743,18 @@ def run_worktree_path(state: RunState, run_target: int) -> pathlib.Path:
     return main_checkout.parent / f"{main_checkout.name}.worktrees" / f"issue-{run_target}"
 
 
+def how_to_leave_the_run_worktree_out(state: RunState) -> str:
+    """How to run in the person's own checkout instead, as the end of an "or run …" error:
+    leaving `--worktree` out is not enough when `worktree_by_default` is on."""
+    return "with --no-worktree" if state.config.worktree_by_default else "without --worktree"
+
+
+def or_in_this_checkout(state: RunState) -> str:
+    """What a run that needs a terminal to reach its run worktree adds to its error when the
+    configuration asked for the run worktree, not the person."""
+    return ", or run with --no-worktree" if state.config.worktree_by_default else ""
+
+
 def offer_run_worktree(state: RunState, parent_issue: int) -> pathlib.Path | None:
     """Offer to create the run worktree of the parent, on its run branch where it exists and
     otherwise on a new run branch from the remote base branch, or to continue in the existing
@@ -1769,13 +1789,13 @@ def offer_run_worktree(state: RunState, parent_issue: int) -> pathlib.Path | Non
     ):
         raise MacatiaError(
             f"{path} already exists but is not the run worktree of {run_branch}: move it "
-            "away, or run without --worktree"
+            f"away, or run {how_to_leave_the_run_worktree_out(state)}"
         )
     confirm = state.adapters.confirm
     if confirm is None:
         raise MacatiaError(
             f"{run_branch} has no run worktree: run `{state.rerun_command}` in a terminal "
-            f"to create it at {path}"
+            f"to create it at {path}{or_in_this_checkout(state)}"
         )
     if local_head is None and remote_head is None:
         print(f"⬇️  Fetching {base} from {remote}.", flush=True)
@@ -1834,7 +1854,7 @@ def prepare_run_worktree(state: RunState, path: pathlib.Path) -> None:
     if completed.returncode != 0:
         raise MacatiaError(
             f"worktree_setup exited with {completed.returncode} in {path}: fix it, or run "
-            "without --worktree"
+            f"{how_to_leave_the_run_worktree_out(state)}"
         )
 
 
@@ -1870,11 +1890,11 @@ def require_run_branch_checked_out_nowhere(state: RunState, run_branch: str) -> 
         if any(line.startswith("prunable") for line in lines):
             raise MacatiaError(
                 f"{run_branch} is checked out in {checkout}, which no longer exists: remove "
-                "it with `git worktree prune`, or run without --worktree"
+                f"it with `git worktree prune`, or run {how_to_leave_the_run_worktree_out(state)}"
             )
         raise MacatiaError(
             f"{run_branch} is checked out in {checkout}: switch it to another branch there, "
-            "or run without --worktree"
+            f"or run {how_to_leave_the_run_worktree_out(state)}"
         )
 
 
@@ -1907,7 +1927,7 @@ def continue_in_run_worktree(
     if confirm is None:
         raise MacatiaError(
             f"{run_branch} has a run worktree at {path}: run `{state.rerun_command}` "
-            "in a terminal to continue in it"
+            f"in a terminal to continue in it{or_in_this_checkout(state)}"
         )
     remote_head, continued_on = followed_run_branch(state, run_branch, local_head, remote_head)
     require_configuration_on(state, continued_on)
@@ -1936,7 +1956,7 @@ def require_configuration_on(state: RunState, revision: str) -> None:
     ).returncode != 0:
         raise MacatiaError(
             f"{state.config_path} is not on {revision}, where the run worktree reads it: "
-            "commit and push it, or run without --worktree"
+            f"commit and push it, or run {how_to_leave_the_run_worktree_out(state)}"
         )
 
 
@@ -4620,7 +4640,6 @@ def main(
     )
     state.rerun_command = rerun_command(arguments, arguments.parent_issue)
     state.offer_persistent_terminal = arguments.tmux
-    state.offer_run_worktree = arguments.worktree
     if arguments.tmux:
         require_persistent_terminal(state)
     require_repository_root(state)
@@ -4628,10 +4647,6 @@ def main(
     if not config_path.is_absolute():
         config_path = state.repository_root / config_path
     state.config_path = config_path.resolve()
-    if arguments.worktree and state.config_path.is_relative_to(state.repository_root):
-        # The restarted run reads the configuration at the same place in the run worktree.
-        arguments.config = state.config_path.relative_to(state.repository_root)
-        state.rerun_command = rerun_command(arguments, arguments.parent_issue)
     try:
         configuration = load_config(
             config_path.resolve(), state.repository_root, require_review=arguments.review
@@ -4646,6 +4661,19 @@ def main(
             )
     except MacatiaConfigError as error:
         raise MacatiaError(str(error)) from error
+    worktree_by_setting = configuration.worktree_by_default and not (
+        arguments.worktree or arguments.no_worktree
+    )
+    if worktree_by_setting:
+        # From here on the run is a `--worktree` run: the restarted run and the rerun command
+        # name the flag, as the run branch may hold a configuration without the setting.
+        arguments.worktree = True
+    state.offer_run_worktree = arguments.worktree
+    if arguments.worktree:
+        if state.config_path.is_relative_to(state.repository_root):
+            # The restarted run reads the configuration at the same place in the run worktree.
+            arguments.config = state.config_path.relative_to(state.repository_root)
+        state.rerun_command = rerun_command(arguments, arguments.parent_issue)
     tmux_by_setting = configuration.tmux_by_default and not (arguments.tmux or arguments.no_tmux)
     if tmux_by_setting:
         state.offer_persistent_terminal = require_persistent_terminal(state, by_setting=True)
@@ -4670,6 +4698,8 @@ def main(
         print(CAFFEINATE_BY_DEFAULT_NOTICE, flush=True)
     if tmux_by_setting and state.offer_persistent_terminal:
         print(TMUX_BY_DEFAULT_NOTICE, flush=True)
+    if worktree_by_setting:
+        print(WORKTREE_BY_DEFAULT_NOTICE, flush=True)
     state.loaded_config = configuration
     state.loaded_github = state.adapters.github(
         state.repository_root, configuration.repository
@@ -4700,8 +4730,9 @@ def main(
 
 
 def rerun_command(arguments: argparse.Namespace, parent_issue: int | None) -> str:
-    """How to start the run again on `parent_issue`, with `--worktree` when given; never with
-    `--tmux`, which a run restarted or stopped in a persistent terminal does not need."""
+    """How to start the run again on `parent_issue`, with `--worktree` when given or
+    set by `worktree_by_default`; never with `--tmux`, which a run restarted or stopped in a
+    persistent terminal does not need."""
     return shlex.join([
         "macatia",
         "run",
@@ -4711,6 +4742,7 @@ def rerun_command(arguments: argparse.Namespace, parent_issue: int | None) -> st
         *(["--no-caffeinate"] if arguments.no_caffeinate else []),
         *(["--no-tmux"] if arguments.no_tmux else []),
         *(["--worktree"] if arguments.worktree else []),
+        *(["--no-worktree"] if arguments.no_worktree else []),
         *(["--config", str(arguments.config)] if arguments.config != DEFAULT_CONFIG_PATH else []),
         *([str(parent_issue)] if parent_issue is not None else []),
     ])
@@ -4778,8 +4810,8 @@ def run_children(
     """Implement the parent's runnable children one at a time, then hand the parent to a human.
 
     Startup has loaded the configuration and quality policy, opened GitHub
-    access, and accepted the branch; a `--worktree` run first offers its run
-    worktree and restarts there, and a run on the base branch offers its run
+    access, and accepted the branch; a run in a run worktree first offers it
+    and restarts there, and a run on the base branch offers its run
     branch. The run reaches everything else through its adapters.
     """
     assert state.branch is not None
@@ -4946,8 +4978,10 @@ def run(
     ends, `--no-caffeinate` does not; without either, the configuration's
     `caffeinate_by_default` decides. `--tmux` offers a persistent terminal, `--no-tmux`
     runs in this terminal; without either, the configuration's `tmux_by_default` decides
-    when outside tmux. Usage errors name the program `prog`, followed by the review flags
-    given, not the sleep lock or tmux flags.
+    when outside tmux. `--worktree` runs in the run worktree of the run target,
+    `--no-worktree` in this checkout; without either, the configuration's
+    `worktree_by_default` decides. Usage errors name the program `prog`, followed by the
+    review flags given, not the other ones.
     The run reaches GitHub and agents through adapters. SIGINT, SIGTERM, and
     SIGHUP release the child it is working on, then end it with an interrupted
     terminal summary and the shell's exit code for the signal.

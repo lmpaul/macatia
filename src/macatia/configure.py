@@ -132,6 +132,10 @@ SECTIONS: dict[str, tuple[Callable[[MacatiaConfig], str], Callable[[str], bool]]
         lambda config: _on(config.tmux_by_default),
         lambda key: key == "tmux_by_default",
     ),
+    "Run worktree by default": (
+        lambda config: _on(config.worktree_by_default),
+        lambda key: key == "worktree_by_default",
+    ),
     "Child session limits": (
         lambda config: f"standard {config.child_session_limits.standard} · reviewed {config.child_session_limits.reviewed}",
         lambda key: key.startswith("child_session_limit."),
@@ -151,6 +155,7 @@ def _toml_values(config: MacatiaConfig, root: pathlib.Path) -> dict[str, str]:
         "review_mode": config.review_mode,
         "caffeinate_by_default": str(config.caffeinate_by_default).lower(),
         "tmux_by_default": str(config.tmux_by_default).lower(),
+        "worktree_by_default": str(config.worktree_by_default).lower(),
         **{f"labels.{key}": value for key, value in config.labels.items()},
         **{
             f"child_session_limit.{key}": str(getattr(config.child_session_limits, key))
@@ -484,6 +489,17 @@ def _edit_tmux_by_default(prompter: Prompter, config: MacatiaConfig, state: Edit
     )
 
 
+def _edit_worktree_by_default(prompter: Prompter, config: MacatiaConfig, state: EditState) -> MacatiaConfig:
+    return _edit_toggle(
+        prompter,
+        config,
+        "worktree_by_default",
+        "Run worktree by default",
+        turn_off="runs work in your own checkout unless started with --worktree",
+        turn_on="every run works in a run worktree unless started with --no-worktree",
+    )
+
+
 def _child_session_limit_error(key: str, value: str) -> str | None:
     """Why the answer cannot be key's child session limit, as loading the file would say."""
     # Digits only, as TOML writes an integer: int() would also take "+5" or "5_0".
@@ -608,6 +624,7 @@ EDITORS: dict[str, Callable[[Prompter, MacatiaConfig, EditState], MacatiaConfig]
     "Review mode": _edit_review_mode,
     "Keep the machine awake by default": _edit_caffeinate_by_default,
     "Persistent terminal by default": _edit_tmux_by_default,
+    "Run worktree by default": _edit_worktree_by_default,
     "Child session limits": _edit_child_session_limits,
     "Run worktree setup": _edit_worktree_setup,
 }

@@ -10,6 +10,7 @@ macatia run --no-caffeinate 123 # let it sleep, even when caffeinate_by_default 
 macatia run --tmux 123       # offer to restart the run in a persistent terminal (tmux)
 macatia run --no-tmux 123    # run in this terminal, even when tmux_by_default = true
 macatia run --worktree 123   # run in a run worktree, away from your own checkout
+macatia run --no-worktree 123 # run in your checkout, even when worktree_by_default = true
 ```
 
 Each run executes the loop over the runnable children of its run target: a
@@ -510,7 +511,18 @@ The run stops with nothing changed:
   such, with `git worktree prune` to remove it.
 
 Without ISSUE, the run target is picked first, in your checkout. Without
-`--worktree`, nothing is asked and the run works in your checkout as above.
+`--worktree`, nothing is asked and the run works in your checkout as above,
+unless `worktree_by_default = true`.
+
+With `worktree_by_default = true` in `macatia.toml`, every run is a
+`--worktree` run without the flag, and says so once at startup. It asks the same
+questions, and the restarted command and a stopped run's rerun command name
+`--worktree`, so they do not depend on the setting being on the run branch.
+`macatia run --no-worktree` works in your checkout instead, and is also accepted
+when the setting is off; `--worktree` together with `--no-worktree` is a usage
+error. With the setting on, the errors above suggest `--no-worktree` rather than
+leaving out `--worktree`. A run without a terminal, such as in CI, cannot create
+or enter a run worktree: give it `--no-worktree`.
 
 `macatia reset` removes the run worktree of the run target along with its
 run branch (see [Reset](reset.md)). To keep the run's work but drop its run

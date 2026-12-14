@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 USAGE = """usage: macatia <command> [options]
 
 commands:
-  run [--review | --no-review] [--caffeinate | --no-caffeinate] [--tmux | --no-tmux] [--worktree] [--config PATH] [ISSUE]
+  run [--review | --no-review] [--caffeinate | --no-caffeinate] [--tmux | --no-tmux] [--worktree | --no-worktree] [--config PATH] [ISSUE]
       Standard run: implement the children of a parent ISSUE, or a standalone ISSUE,
       giving each child at most 5 agent sessions (9 in a reviewed run in child review).
       Without ISSUE, at a terminal, offers the startable run targets to choose from.
@@ -37,6 +37,7 @@ commands:
       <repository>.worktrees/issue-<run target>, or to continue in that run worktree when it exists,
       prepares it with worktree_setup when configured, then restarts the run there; your checkout
       is left as it is, dirty or on any branch.
+      --no-worktree runs in your checkout, even when worktree_by_default = true in the configuration.
   check [--review] [--config PATH]
       Read-only readiness check (configuration, CLIs, Git, GitHub, skills, quality policy).
       --review also checks the review role, as review_by_default = true does.
@@ -47,7 +48,7 @@ commands:
       Change sections of an existing configuration (default ./macatia.toml) from a menu; saves only what changed.
   update-config [--config PATH]
       Add each defaulted setting the configuration leaves out (review_by_default, review_mode,
-      caffeinate_by_default, tmux_by_default, label roles), with its default value and init's comment, keeping the rest of the file;
+      caffeinate_by_default, tmux_by_default, worktree_by_default, label roles), with its default value and init's comment, keeping the rest of the file;
       then offer to create the labels missing on GitHub.
   close [--yes | --force] [--config PATH] [ISSUE]
       Closure: once every open child of a parent ISSUE is implemented and ISSUE is in human review,

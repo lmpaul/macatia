@@ -499,6 +499,10 @@ TOP_LEVEL_COMMENTS = {
     ),
     "caffeinate_by_default": "# true makes every run hold a sleep lock; macatia run --no-caffeinate overrides it.",
     "tmux_by_default": "# true offers to restart every run in a persistent terminal (tmux); macatia run --no-tmux overrides it.",
+    "worktree_by_default": (
+        "# true runs every run in a run worktree, away from your own checkout;"
+        " macatia run --no-worktree overrides it."
+    ),
 }
 
 

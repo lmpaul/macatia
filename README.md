@@ -110,7 +110,8 @@ What it keeps under control:
 Without `ISSUE`, at a terminal, `run`, `close` and `reset` list the issues they
 can act on. `run` also takes `--review`, `--caffeinate` (keep the machine awake),
 `--tmux` (continue in a persistent terminal) and `--worktree` (run in a separate
-run worktree, away from your own checkout). Every command takes
+run worktree, away from your own checkout); settings in `macatia.toml` turn each
+on by default. Every command takes
 `--config PATH` to use another configuration file.
 
 ## Documentation
